@@ -86,7 +86,7 @@ function vkExUnit_the_main_setting_body() {
 			if ( empty( $vkoption['render_page'] ) ) {
 				continue; }
 
-			echo '<section id="' . $vkoption['option_name'] . '">';
+			echo '<section id="' . esc_attr( $vkoption['option_name'] ) . '">';
 
 			call_user_func_array( $vkoption['render_page'], array() );
 
