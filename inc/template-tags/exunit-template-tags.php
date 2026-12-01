@@ -155,36 +155,53 @@ function veu_get_page_for_posts() {
  * ではなく veu_get_page_for_posts() を呼ぶ点のみ異なる（委譲ではなく複製にしている理由はファイル
  * 冒頭の docblock を参照）。
  *
+ * In the admin, it checks the current post, the post type in the URL, then the post ID in the
+ * URL, and returns only the slug. The post ID in the URL is used only when the current user can
+ * read that post. On the front end, it also returns the label and the archive URL.
+ * 管理画面では、表示中の投稿・URL の投稿タイプ指定・URL の投稿 ID 指定の順に調べ、スラッグだけを返す。
+ * URL の投稿 ID 指定から調べるのは、現在の利用者がその投稿を閲覧できる場合だけ。公開側では、表示名と
+ * アーカイブの URL も返す。
+ *
  * @return array {
- *     @type string $slug The post type slug. 投稿タイプの slug。
- *     @type string $name The post type label (only set when the post type is known). 投稿タイプのラベル（投稿タイプが判明している場合のみセット）。
- *     @type string|false $url  The post type archive URL (only set when the post type is known). 投稿タイプアーカイブの URL（投稿タイプが判明している場合のみセット）。
+ *     @type string|false $slug The post type slug, or false when it cannot be determined in the admin. 投稿タイプの slug。管理画面で確定できないときは false。
+ *     @type string       $name The post type label (front end only, set when the post type is registered). 投稿タイプのラベル（公開側で、投稿タイプが登録されている場合のみセット）。
+ *     @type string|false $url  The post type archive URL (front end only). 投稿タイプアーカイブの URL（公開側のみセット）。
  * }
  */
 function veu_get_post_type() {
 
 	$postType = array();
 
-	// WP-CLI / cron 等では REQUEST_URI が未設定になり得るため、strpos() に null が渡らないよう既定値を与える。
-	// REQUEST_URI can be unset under WP-CLI / cron, so default it to avoid passing null to strpos().
-	$url = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
-
-	// 管理画面の投稿タイプ
-	// ※ phpunitで is_admin()判定が効かない場合のため strpos( $url, 'wp-admin' ) を使用
-	// Admin-side post type.
-	// Also check strpos( $url, 'wp-admin' ) because is_admin() is not reliable under PHPUnit.
-	if ( is_admin() || strpos( $url, 'wp-admin' ) ) {
+	// Admin-side post type. Decide "admin" only by WordPress's own is_admin(), never by the URL string.
+	// 管理画面の投稿タイプ。管理画面かどうかは WordPress 標準の is_admin() だけで判定する（URL の文字列からは判定しない）.
+	if ( is_admin() ) {
 		global $post;
 		$postType['slug'] = get_post_type( $post );
 		if ( ! $postType['slug'] ) {
-			if ( ! empty( $_GET['post_type'] ) ) {
-				$postType['slug'] = $_GET['post_type'];
-			} elseif ( ! empty( $_GET['post'] ) ) {
-				$admin_post = get_post( $_GET['post'] );
-				if ( ! empty( $admin_post->post_type ) ) {
-					$postType['slug'] = $admin_post->post_type;
+			// This read-only branch changes no state, so no nonce check is needed.
+			// この分岐は状態を変更しない読み取り専用の判定のため、ノンス検証は不要.
+			// phpcs:disable WordPress.Security.NonceVerification.Recommended
+			// Treat post_type[]=post (an array) as if post_type were not given. Before WordPress 5.8,
+			// sanitize_key() did not check the type, so an array caused a TypeError on PHP 8.0+.
+			// URL に post_type[]=post のように配列で付いた場合は、post_type の指定が無いときと同じ扱いにする。
+			// WordPress 5.8 以前の sanitize_key() は値の型を確かめないため、PHP 8.0 以上で配列を渡すと TypeError（致命的エラー）になる.
+			if ( ! empty( $_GET['post_type'] ) && is_string( $_GET['post_type'] ) ) {
+				$postType['slug'] = sanitize_key( wp_unslash( $_GET['post_type'] ) );
+			} elseif ( ! empty( $_GET['post'] ) && ( is_int( $_GET['post'] ) || is_string( $_GET['post'] ) ) ) {
+				// Look up the post only when the value reads as a positive integer. Passing an array
+				// or a non-numeric value to absint() turns it into an unrelated post ID.
+				// 配列や数字以外を含む値を absint() に通すと、無関係な投稿 ID に化けて別の投稿の投稿タイプを返してしまうため、正の整数として読める値のときだけ投稿を引く.
+				$admin_post_id = wp_unslash( $_GET['post'] );
+				if ( is_int( $admin_post_id ) || ctype_digit( $admin_post_id ) ) {
+					$admin_post = get_post( absint( $admin_post_id ) );
+					// Do not return the post type of a post the current user cannot read (this is a read, so check read_post, not edit_post).
+					// 閲覧できない投稿の投稿タイプは返さない。読み取りの処理のため、編集権限ではなく閲覧権限で確かめる.
+					if ( ! empty( $admin_post->post_type ) && current_user_can( 'read_post', $admin_post->ID ) ) {
+						$postType['slug'] = $admin_post->post_type;
+					}
 				}
 			}
+			// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		}
 		return $postType;
 	}
@@ -330,7 +347,10 @@ function veu_get_page_description() {
 		$page_description = get_bloginfo( 'description' );
 	}
 	global $paged;
-	if ( $paged != '0' ) {
+	// On search and 404 pages the description can be empty; do not output a description that
+	// consists only of the page number (e.g. "[Page of 2] ").
+	// 検索・404 では説明文が空になり得るため、「[2ページ目] 」のようにページ数表記だけの説明文にしない.
+	if ( $paged != '0' && '' !== $page_description ) {
 		$page_description = '[' . sprintf( __( 'Page of %s', 'vk-all-in-one-expansion-unit' ), $paged ) . '] ' . $page_description;
 	}
 	// This filter (vkExUnit_pageDescriptionCustom) is deprecated.
@@ -552,4 +572,30 @@ function veu_is_excerpt() {
 		return true;
 	}
 	return false;
+}
+
+if ( ! function_exists( 'veu_get_directory_uri' ) ) {
+	/**
+	 * Get the URL of a file inside the ExUnit plugin folder.
+	 * ExUnit のプラグインフォルダ内にあるファイルの URL を返す。
+	 *
+	 * The bundled package/template-tags-veu.php (veu_get_systemlogo_html()) calls this function,
+	 * but vektor-wp-libraries does not define it; without it, the ExUnit settings screen and the
+	 * post edit meta box die with a fatal "undefined function" error.
+	 * 同梱コピーの package/template-tags-veu.php（veu_get_systemlogo_html()）がこの関数を呼ぶが、
+	 * vektor-wp-libraries 側では定義していない。無いと ExUnit の設定画面と投稿編集画面のメタボックスが
+	 * 未定義の関数の呼び出しで致命的エラーになる。
+	 *
+	 * Unlike the 9 unguarded "veu_" duplicates above (see the file docblock), this is not a
+	 * duplicate of a "vk_" function, so it is wrapped in function_exists() to avoid a fatal
+	 * "Cannot redeclare" error if another plugin defines the same helper.
+	 * ファイル冒頭の docblock にある「ガード無しの 9 関数」とは別物で、"vk_" 関数の複製ではないため、
+	 * 他プラグインが同名の関数を定義していても再宣言の致命的エラーにならないよう function_exists() で囲む。
+	 *
+	 * @param string $path Path from the plugin folder, starting with a slash (e.g. '/assets/images/head_logo_ExUnit.png'). プラグインフォルダからのパス（スラッシュ始まり。例: '/assets/images/head_logo_ExUnit.png'）.
+	 * @return string The plugin folder URL followed by $path. プラグインフォルダの URL に $path をつなげた文字列。
+	 */
+	function veu_get_directory_uri( $path = '' ) {
+		return VEU_DIRECTORY_URI . $path;
+	}
 }

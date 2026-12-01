@@ -60,9 +60,23 @@ class TemplateTagsTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * vk_get_post_type() / veu_get_post_type() は $_SERVER['REQUEST_URI'] が未設定
-	 * （WP-CLI / cron 相当）でも Undefined array key / strpos(null) を出さず、slug を含む
-	 * 配列を返す。
+	 * vk_get_post_type() / veu_get_post_type() のテスト。
+	 * Tests vk_get_post_type() / veu_get_post_type().
+	 *
+	 * 公開側・管理画面それぞれの条件（画面の状態・現在の利用者・$_SERVER['REQUEST_URI']・URL の
+	 * クエリ・表示中の投稿）をセットにした条件配列で、返る投稿タイプのスラッグを確かめる。
+	 * - $_SERVER['REQUEST_URI'] が未設定（WP-CLI / cron 相当）でも警告を出さない。
+	 * - 管理画面かどうかは画面の状態（set_current_screen()）だけで決まり、公開側の URL に
+	 *   wp-admin の文字が入っているだけでは管理画面扱いにならない。
+	 * - 管理画面では、表示中の投稿 → URL の post_type → URL の post の順に調べる。
+	 * - URL の post_type・post が配列、post が数字以外・負数・小数のときは、指定が無いときと同じ扱い。
+	 * - URL の post から投稿タイプを調べるのは、現在の利用者がその投稿を閲覧できる場合だけ。
+	 * Checks the returned post type slug with condition sets (screen, current user,
+	 * $_SERVER['REQUEST_URI'], URL query and current post) for both the front end and the admin:
+	 * no warning without REQUEST_URI; "admin" is decided only by the screen, not by "wp-admin" in
+	 * a front-end URL; the admin lookup order is current post, URL post_type, then URL post; an
+	 * array post_type/post or a non-numeric, negative or decimal post is treated as not given; and
+	 * the URL post is used only when the current user can read it.
 	 *
 	 * 外部互換レイヤーの vk_get_post_type() と、ExUnit 本番が実際に呼ぶ veu_get_post_type()
 	 * の両方を同一条件でループして検証する。PHPUnit 実行時は vk_get_post_type() も ExUnit
@@ -75,28 +89,285 @@ class TemplateTagsTest extends WP_UnitTestCase {
 	 * veu_get_post_type().
 	 */
 	public function test_vk_get_post_type() {
-		// フロントページに移動して $wp_query を用意する。
-		$this->go_to( home_url( '/' ) );
+		global $post;
 
-		$original_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? $_SERVER['REQUEST_URI'] : null;
+		// 権限の異なる利用者を用意する（未ログインは 0）.
+		// Prepare users with different roles (0 means logged out).
+		$user_ids = array(
+			''              => 0,
+			'administrator' => self::factory()->user->create( array( 'role' => 'administrator' ) ),
+			'author'        => self::factory()->user->create( array( 'role' => 'author' ) ),
+			'subscriber'    => self::factory()->user->create( array( 'role' => 'subscriber' ) ),
+		);
+
+		// 配列を投稿 ID として読むと 1 になるため、ID 1 の投稿を拾わないことを確かめられるよう ID 1 の固定ページを用意する.
+		// An array read as a post ID becomes 1, so prepare a page with ID 1 to prove that it is not picked up.
+		if ( get_post( 1 ) ) {
+			wp_update_post(
+				array(
+					'ID'        => 1,
+					'post_type' => 'page',
+				)
+			);
+		} else {
+			wp_insert_post(
+				array(
+					'import_id'   => 1,
+					'post_type'   => 'page',
+					'post_status' => 'publish',
+					'post_title'  => 'ID 1 page',
+				)
+			);
+		}
+		$this->assertSame( 'page', get_post_type( 1 ), 'テストの前提: ID 1 の投稿が固定ページとして存在すること' );
+
+		// URL の post に付ける通常の投稿、投稿者が書いた非公開の固定ページと下書き、存在しない投稿 ID を用意する.
+		// Prepare a normal post, a private page and a draft written by the author, and a deleted post ID.
+		$normal_post_id  = self::factory()->post->create( array( 'post_type' => 'post' ) );
+		$private_page_id = self::factory()->post->create(
+			array(
+				'post_type'   => 'page',
+				'post_status' => 'private',
+				'post_author' => $user_ids['author'],
+			)
+		);
+		$draft_post_id   = self::factory()->post->create(
+			array(
+				'post_type'   => 'post',
+				'post_status' => 'draft',
+				'post_author' => $user_ids['author'],
+			)
+		);
+		$deleted_post_id = self::factory()->post->create( array( 'post_type' => 'post' ) );
+		wp_delete_post( $deleted_post_id, true );
 
 		$test_cases = array(
 			array(
-				'test_condition_name' => 'REQUEST_URI が通常どおり設定されている場合 => slug を含む配列を返す（正常系）',
-				'request_uri'         => '/',
-				'unset_request_uri'   => false,
+				'test_condition_name' => '公開側で REQUEST_URI が通常どおり設定されている場合 => post（正常系）',
+				'conditions'          => array(
+					'screen'      => 'front',
+					'user_role'   => '',
+					'request_uri' => '/',
+				),
+				'expected_slug'       => 'post',
 			),
 			array(
-				'test_condition_name' => '任意のパスが REQUEST_URI に設定されている場合 => slug を含む配列を返す（正常系）',
-				'request_uri'         => '/sample-page/',
-				'unset_request_uri'   => false,
+				'test_condition_name' => '公開側で任意のパスが REQUEST_URI に設定されている場合 => post（正常系）',
+				'conditions'          => array(
+					'screen'      => 'front',
+					'user_role'   => '',
+					'request_uri' => '/sample-page/',
+				),
+				'expected_slug'       => 'post',
 			),
 			array(
-				'test_condition_name' => 'REQUEST_URI が未設定（WP-CLI / cron 相当）=> Undefined array key / strpos(null) を出さず slug を含む配列を返す（境界値）',
-				'request_uri'         => null,
-				'unset_request_uri'   => true,
+				'test_condition_name' => '公開側で REQUEST_URI が未設定（WP-CLI / cron 相当）の場合 => 警告を出さず post（境界値）',
+				'conditions'          => array(
+					'screen'      => 'front',
+					'user_role'   => '',
+					'request_uri' => null,
+				),
+				'expected_slug'       => 'post',
+			),
+			array(
+				'test_condition_name' => '公開側の URL のクエリに wp-admin が入っているだけの場合 => 管理画面扱いにせず、URL の post_type=page は使わず post',
+				'conditions'          => array(
+					'screen'      => 'front',
+					'user_role'   => '',
+					'request_uri' => '/?s=wp-admin',
+					'get'         => array( 'post_type' => 'page' ),
+				),
+				'expected_slug'       => 'post',
+			),
+			array(
+				'test_condition_name' => '公開側の URL のパスに wp-admin を含むスラッグがある場合 => 管理画面扱いにせず、URL の post_type=page は使わず post',
+				'conditions'          => array(
+					'screen'      => 'front',
+					'user_role'   => '',
+					'request_uri' => '/wp-admin-guide/',
+					'get'         => array( 'post_type' => 'page' ),
+				),
+				'expected_slug'       => 'post',
+			),
+			array(
+				'test_condition_name' => '管理画面の固定ページの新規作成（post-new.php?post_type=page）=> page（正常系）',
+				'conditions'          => array(
+					'screen'      => 'page',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post-new.php?post_type=page',
+					'get'         => array( 'post_type' => 'page' ),
+				),
+				'expected_slug'       => 'page',
+			),
+			array(
+				'test_condition_name' => '管理画面の投稿の新規作成（post-new.php?post_type=post）=> post（正常系）',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post-new.php?post_type=post',
+					'get'         => array( 'post_type' => 'post' ),
+				),
+				'expected_slug'       => 'post',
+			),
+			array(
+				'test_condition_name' => '管理画面で表示中の投稿も URL の post_type も post も無い場合 => false（境界値）',
+				'conditions'          => array(
+					'screen'      => 'dashboard',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/index.php',
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面の URL の post_type に大文字や記号が入っている場合 => キーに使える文字だけの小文字',
+				'conditions'          => array(
+					'screen'      => 'edit-post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/edit.php',
+					'get'         => array( 'post_type' => 'My_Type-1<b>' ),
+				),
+				'expected_slug'       => 'my_type-1b',
+			),
+			array(
+				'test_condition_name' => '管理画面の URL の post_type が配列の場合 => post_type の指定が無いときと同じ false（異常系）',
+				'conditions'          => array(
+					'screen'      => 'edit-post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/edit.php',
+					'get'         => array( 'post_type' => array( 'page' ) ),
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面の URL に post（数字の投稿 ID）だけがある場合 => その投稿の post（正常系）',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => (string) $normal_post_id ),
+				),
+				'expected_slug'       => 'post',
+			),
+			array(
+				'test_condition_name' => '管理画面の URL の post が配列の場合 => ID 1 の固定ページを拾わず、post の指定が無いときと同じ false（異常系）',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => array( (string) $normal_post_id ) ),
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面の URL の post が数字以外を含む場合 => 投稿 ID に読み替えず false（異常系）',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => $normal_post_id . 'abc' ),
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面の URL の post が負の数の場合 => 絶対値の投稿を拾わず false（境界値）',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => '-' . $normal_post_id ),
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面の URL の post が小数の場合 => 整数部の投稿を拾わず false（境界値）',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => $normal_post_id . '.5' ),
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面の URL の post が存在しない投稿 ID の場合 => false（境界値）',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => (string) $deleted_post_id ),
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面で表示中の投稿（ID 1 の固定ページ）と URL の post（投稿）の両方がある場合 => 表示中の投稿の page を優先',
+				'conditions'          => array(
+					'screen'      => 'page',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => (string) $normal_post_id ),
+					'global_post' => 1,
+				),
+				'expected_slug'       => 'page',
+			),
+			array(
+				'test_condition_name' => '画面の状態が管理画面なら、REQUEST_URI に wp-admin が無くても管理画面として扱う => URL の post の post',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'administrator',
+					'request_uri' => '/',
+					'get'         => array( 'post' => (string) $normal_post_id ),
+				),
+				'expected_slug'       => 'post',
+			),
+			array(
+				'test_condition_name' => '管理画面で管理者が URL の post に他人の非公開の固定ページを指定した場合 => 閲覧できるので page',
+				'conditions'          => array(
+					'screen'      => 'page',
+					'user_role'   => 'administrator',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => (string) $private_page_id ),
+				),
+				'expected_slug'       => 'page',
+			),
+			array(
+				'test_condition_name' => '管理画面で購読者が URL の post に他人の非公開の固定ページを指定した場合 => 閲覧権限が無いので false',
+				'conditions'          => array(
+					'screen'      => 'page',
+					'user_role'   => 'subscriber',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => (string) $private_page_id ),
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面で購読者が URL の post に他人の下書きを指定した場合 => 閲覧権限が無いので false',
+				'conditions'          => array(
+					'screen'      => 'post',
+					'user_role'   => 'subscriber',
+					'request_uri' => '/wp-admin/post.php',
+					'get'         => array( 'post' => (string) $draft_post_id ),
+				),
+				'expected_slug'       => false,
+			),
+			array(
+				'test_condition_name' => '管理画面で購読者の URL に閲覧権限の無い post と post_type の両方がある場合 => 優先順どおり post_type の post',
+				'conditions'          => array(
+					'screen'      => 'edit-post',
+					'user_role'   => 'subscriber',
+					'request_uri' => '/wp-admin/edit.php',
+					'get'         => array(
+						'post_type' => 'post',
+						'post'      => (string) $private_page_id,
+					),
+				),
+				'expected_slug'       => 'post',
 			),
 		);
+
+		$original_user_id     = get_current_user_id();
+		$original_post        = $post;
+		$original_get         = $_GET;
+		$original_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? $_SERVER['REQUEST_URI'] : null;
 
 		try {
 			// 互換レイヤー（vk_）と ExUnit 本番実装（veu_）の両方を同一条件で検証する.
@@ -105,83 +376,26 @@ class TemplateTagsTest extends WP_UnitTestCase {
 			foreach ( array( 'vk_get_post_type', 'veu_get_post_type' ) as $function_name ) {
 				foreach ( $test_cases as $case ) {
 					$condition_name = $function_name . '() / ' . $case['test_condition_name'];
+					$conditions     = $case['conditions'];
 
-					if ( $case['unset_request_uri'] ) {
+					// フロントページに移動して $wp_query を用意する（go_to() は画面の状態と $_GET も空に戻す）.
+					// Go to the front page to prepare $wp_query (go_to() also clears the screen and $_GET).
+					$this->go_to( home_url( '/' ) );
+
+					// 画面の状態と現在の利用者を条件どおりにする（管理画面かどうかは画面の状態で決まる）.
+					// Set the screen and the current user (whether it is the admin depends on the screen).
+					set_current_screen( $conditions['screen'] );
+					wp_set_current_user( $user_ids[ $conditions['user_role'] ] );
+
+					// REQUEST_URI・URL のクエリ・表示中の投稿を条件どおりにする.
+					// Set REQUEST_URI, the URL query and the current post.
+					if ( null === $conditions['request_uri'] ) {
 						unset( $_SERVER['REQUEST_URI'] );
 					} else {
-						$_SERVER['REQUEST_URI'] = $case['request_uri'];
+						$_SERVER['REQUEST_URI'] = $conditions['request_uri'];
 					}
-
-					$actual = call_user_func( $function_name );
-
-					$this->assertIsArray( $actual, $condition_name );
-					$this->assertArrayHasKey( 'slug', $actual, $condition_name );
-					$this->assertIsString( $actual['slug'], $condition_name );
-				}
-			}
-		} finally {
-			// アサーション失敗（例外）時も含め、REQUEST_URI を必ず復元して後続テストへの影響を防ぐ。
-			// Always restore REQUEST_URI (even when an assertion throws) so later tests stay isolated.
-			if ( null !== $original_request_uri ) {
-				$_SERVER['REQUEST_URI'] = $original_request_uri;
-			} else {
-				unset( $_SERVER['REQUEST_URI'] );
-			}
-		}
-	}
-
-	/**
-	 * vk_get_post_type() / veu_get_post_type() の管理画面での分岐 — 投稿の情報がまだ無い
-	 * 新規作成画面（例: post-new.php?post_type=xxx）では、URL のクエリ（$_GET['post_type']）
-	 * から投稿タイプを拾う。vk_ / veu_ 両方をループして検証する（理由は test_vk_get_post_type()
-	 * の docblock を参照）。
-	 * On the admin "new post" screen (e.g. post-new.php?post_type=xxx), where no post data
-	 * exists yet, both vk_get_post_type() and veu_get_post_type() fall back to reading the
-	 * post type from the $_GET['post_type'] query var. Loops both names (see
-	 * test_vk_get_post_type()'s docblock for why).
-	 */
-	public function test_vk_get_post_type_admin_new_post_screen() {
-		global $post;
-
-		$original_post        = $post;
-		$original_get         = $_GET;
-		$original_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? $_SERVER['REQUEST_URI'] : null;
-
-		$test_cases = array(
-			array(
-				'test_condition_name' => '新規固定ページ作成画面（post-new.php?post_type=page）=> slug は page（正常系）',
-				'query_post_type'     => 'page',
-				'expected_slug'       => 'page',
-			),
-			array(
-				'test_condition_name' => '新規投稿作成画面（post-new.php?post_type=post）=> slug は post（正常系）',
-				'query_post_type'     => 'post',
-				'expected_slug'       => 'post',
-			),
-			array(
-				'test_condition_name' => '管理画面だが投稿情報も post_type も post の GET パラメータも無い場合 => slug は false のまま（境界値）',
-				'query_post_type'     => null,
-				'expected_slug'       => false,
-			),
-		);
-
-		try {
-			foreach ( array( 'vk_get_post_type', 'veu_get_post_type' ) as $function_name ) {
-				foreach ( $test_cases as $case ) {
-					$condition_name = $function_name . '() / ' . $case['test_condition_name'];
-
-					// 投稿データがまだ無い新規作成画面を再現するため $post と $_GET をクリアする.
-					// Reproduce the "no post data yet" new-post screen by clearing $post and $_GET.
-					$post = null;
-					$_GET = array();
-					if ( null !== $case['query_post_type'] ) {
-						$_GET['post_type'] = $case['query_post_type'];
-					}
-					// is_admin() は PHPUnit 環境下では効かないことがあるため、
-					// package/template-tags.php 同様 REQUEST_URI に 'wp-admin' を含めて分岐させる.
-					// is_admin() is not reliable under PHPUnit, so include 'wp-admin' in
-					// REQUEST_URI to enter the admin branch, matching package/template-tags.php.
-					$_SERVER['REQUEST_URI'] = '/wp-admin/post-new.php';
+					$_GET = isset( $conditions['get'] ) ? $conditions['get'] : array();
+					$post = isset( $conditions['global_post'] ) ? get_post( $conditions['global_post'] ) : null;
 
 					$actual = call_user_func( $function_name );
 
@@ -191,8 +405,10 @@ class TemplateTagsTest extends WP_UnitTestCase {
 				}
 			}
 		} finally {
-			// アサーション失敗（例外）時も含め、グローバル状態を必ず復元して後続テストへの影響を防ぐ。
-			// Always restore global state (even when an assertion throws) so later tests stay isolated.
+			// アサーション失敗（例外）時も含め、書き換えたグローバルな状態を必ず元に戻す.
+			// Always restore the globals changed above (even when an assertion throws).
+			set_current_screen( 'front' );
+			wp_set_current_user( $original_user_id );
 			$post = $original_post;
 			$_GET = $original_get;
 			if ( null !== $original_request_uri ) {
@@ -924,7 +1140,9 @@ class TemplateTagsTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * 抜粋のテスト。
+	 * 抜粋のテスト。2ページ目以降で、説明文が空のとき（検索・404）にページ数表記だけが付かないことも確かめる。
+	 * Excerpt test, including that a paged search or 404 page with an empty description does not
+	 * get a description consisting only of the page number.
 	 *
 	 * vk_get_page_description()（互換レイヤー）と veu_get_page_description()（meta
 	 * description・OGP・Twitter card の実際の出力元）の両方をループして検証する（理由は
@@ -1178,6 +1396,33 @@ class TemplateTagsTest extends WP_UnitTestCase {
 				),
 				'correct'    => '',
 			),
+			array(
+				'test_name'  => '2ページ目で説明文がある場合 => 先頭にページ数表記が付く（正常系）',
+				'target_url' => home_url( '/' ) . '?paged=2',
+				'options'    => array(
+					'show_on_front'  => 'posts',
+					'posts_per_page' => 1,
+				),
+				'correct'    => '[Page of 2] This test is checker for PHP.',
+			),
+			array(
+				'test_name'  => '検索結果の2ページ目で説明文が空の場合 => ページ数表記だけの説明文にせず空文字（境界値）',
+				'target_url' => home_url( '/' ) . '?s=test&paged=2',
+				'options'    => array(
+					'show_on_front'  => 'posts',
+					'posts_per_page' => 1,
+				),
+				'correct'    => '',
+			),
+			array(
+				'test_name'  => '404 の2ページ目で説明文が空の場合 => ページ数表記だけの説明文にせず空文字（境界値）',
+				'target_url' => home_url( '/' ) . '?p=999999&paged=2',
+				'options'    => array(
+					'show_on_front'  => 'posts',
+					'posts_per_page' => 10,
+				),
+				'correct'    => '',
+			),
 		);
 
 		foreach ( array( 'vk_get_page_description', 'veu_get_page_description' ) as $function_name ) {
@@ -1198,6 +1443,97 @@ class TemplateTagsTest extends WP_UnitTestCase {
 
 				$this->assertEquals( $correct, $return, $function_name . '() / ' . $test['test_name'] );
 			}
+		}
+	}
+
+	/**
+	 * プラグインフォルダの URL に、渡したパスをつなげて返す veu_get_directory_uri() のテスト。
+	 * Tests veu_get_directory_uri(): returns the plugin folder URL followed by the given path.
+	 */
+	public function test_veu_get_directory_uri() {
+		$test_cases = array(
+			array(
+				'test_condition_name' => 'ロゴ画像のパスを渡した場合 => プラグインフォルダの URL + パス（正常系）',
+				'args'                => array( '/assets/images/head_logo_ExUnit.png' ),
+				'expected'            => VEU_DIRECTORY_URI . '/assets/images/head_logo_ExUnit.png',
+			),
+			array(
+				'test_condition_name' => 'フォルダのパスを渡した場合 => プラグインフォルダの URL + パス（正常系）',
+				'args'                => array( '/assets/images/' ),
+				'expected'            => VEU_DIRECTORY_URI . '/assets/images/',
+			),
+			array(
+				'test_condition_name' => '空文字を渡した場合 => プラグインフォルダの URL だけ（境界値）',
+				'args'                => array( '' ),
+				'expected'            => VEU_DIRECTORY_URI,
+			),
+			array(
+				'test_condition_name' => '引数を省略した場合 => プラグインフォルダの URL だけ（境界値）',
+				'args'                => array(),
+				'expected'            => VEU_DIRECTORY_URI,
+			),
+		);
+
+		foreach ( $test_cases as $case ) {
+			$actual = call_user_func_array( 'veu_get_directory_uri', $case['args'] );
+			$this->assertSame( $case['expected'], $actual, $case['test_condition_name'] );
+		}
+	}
+
+	/**
+	 * ExUnit のロゴの HTML を返す veu_get_systemlogo_html() のテスト。同梱コピーが呼ぶ
+	 * veu_get_directory_uri() が無いと致命的エラーになるため、ロゴの HTML が組み立てられることを確かめる。
+	 * Tests veu_get_systemlogo_html(). The bundled copy calls veu_get_directory_uri(), and a
+	 * missing helper is a fatal error, so this checks that the logo HTML is built.
+	 */
+	public function test_veu_get_systemlogo_html() {
+		$test_cases = array(
+			array(
+				'test_condition_name' => 'フィルターなし => プラグインフォルダのロゴ画像を出す（正常系）',
+				'url_filter'          => null,
+				'html_filter'         => null,
+				'expected'            => '<div class="logo_exUnit"><img src="' . VEU_DIRECTORY_URI . '/assets/images/head_logo_ExUnit.png" alt="VK ExUnit" /></div>',
+			),
+			array(
+				'test_condition_name' => 'ロゴ画像の URL をフィルターで差し替えた場合 => 差し替えた URL を出す（正常系）',
+				'url_filter'          => 'https://example.com/logo.png',
+				'html_filter'         => null,
+				'expected'            => '<div class="logo_exUnit"><img src="https://example.com/logo.png" alt="VK ExUnit" /></div>',
+			),
+			array(
+				'test_condition_name' => 'ロゴの HTML をフィルターで空にした場合 => 空文字（境界値）',
+				'url_filter'          => null,
+				'html_filter'         => '',
+				'expected'            => '',
+			),
+		);
+
+		foreach ( $test_cases as $case ) {
+			// 条件に応じてロゴ画像の URL・ロゴの HTML を差し替えるフィルターを付ける.
+			// Add filters that replace the logo URL or the logo HTML when the case needs them.
+			$url_filter  = function () use ( $case ) {
+				return $case['url_filter'];
+			};
+			$html_filter = function () use ( $case ) {
+				return $case['html_filter'];
+			};
+			if ( null !== $case['url_filter'] ) {
+				add_filter( 'vkExUnit_news_image_URL_small', $url_filter );
+			}
+			if ( null !== $case['html_filter'] ) {
+				add_filter( 'veu_get_systemlogo_html', $html_filter );
+			}
+
+			try {
+				$actual = veu_get_systemlogo_html();
+			} finally {
+				// 次のケースへ持ち越さないようフィルターを外す.
+				// Remove the filters so they do not leak into the next case.
+				remove_filter( 'vkExUnit_news_image_URL_small', $url_filter );
+				remove_filter( 'veu_get_systemlogo_html', $html_filter );
+			}
+
+			$this->assertSame( $case['expected'], $actual, $case['test_condition_name'] );
 		}
 	}
 

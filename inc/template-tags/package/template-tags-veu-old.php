@@ -10,6 +10,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! function_exists( 'vkExUnit_get_directory' ) ) {
+	function vkExUnit_get_directory( $path = '' ) {
+		return veu_get_directory( $path );
+	}
+}
+if ( ! function_exists( 'vkExUnit_get_directory_uri' ) ) {
+	function vkExUnit_get_directory_uri( $path = '' ) {
+		return veu_get_directory_uri( $path );
+	}
+}
+
 if ( ! function_exists( 'vkExUnit_get_common_options' ) ) {
 	function vkExUnit_get_common_options() {
 		return veu_get_common_options();
@@ -45,6 +56,12 @@ if ( ! function_exists( 'vkExUnit_get_page_for_posts' ) ) {
 	}
 }
 
+if ( ! function_exists( 'vkExUnit_get_post_type' ) ) {
+	function vkExUnit_get_post_type() {
+		return vk_get_post_type();
+	}
+}
+
 if ( ! function_exists( 'vkExUnit_get_the_archive_title' ) ) {
 	function vkExUnit_get_the_archive_title() {
 		$title = vk_get_the_archive_title();
@@ -56,5 +73,11 @@ if ( ! function_exists( 'vkExUnit_get_pageDescription' ) ) {
 	function vkExUnit_get_pageDescription() {
 		$title = vk_get_page_description();
 		return apply_filters( 'vkExUnit_pageDescriptionCustom', $title );
+	}
+}
+
+if ( ! function_exists( 'veu_sanitize_boolean' ) ) {
+	function veu_sanitize_boolean( $input ) {
+		return vk_sanitize_boolean( $input );
 	}
 }
