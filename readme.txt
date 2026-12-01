@@ -93,6 +93,7 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 [ Bug Fix ][ Structured Data ] Fixed "&" and quotation marks in the site name, post title and author name being output as codes such as "&amp;" in the Article and WebSite structured data (JSON-LD). They are now output as the original characters.
 [ Bug Fix ][ Structured Data ] Fixed "&" in URLs being output as "&amp;" in the Article and WebSite structured data (JSON-LD), which search engines could read as a different URL.
 [ Bug Fix ][ Breadcrumb ] Update vektor-inc/vk-breadcrumb from 0.2.9 to 0.2.11, fixing "&" being output as `&amp;` in the breadcrumb structured data (JSON-LD)
+[ Bug Fix ][ Template Tags ] Fixed the page description (meta description and OGP) on page 2 and later of search results and 404 pages consisting only of the page number, such as "[Page of 2] ". Also fixed the post type being judged from the text "wp-admin" in a front-end URL or from unexpected values (such as arrays) in an admin screen URL.
 [ Security Fix ] Update vektor-inc/vk-admin from 0.8.1 to 0.8.3. The logo and menu on the ExUnit settings page and the news and banners on the dashboard and settings page are now cleaned of unsafe content before output. The Vektor,Inc. logo under the banners is replaced with a new image.
 [ Security Fix ] Added escaping to the section output on the ExUnit Main Setting page.
 

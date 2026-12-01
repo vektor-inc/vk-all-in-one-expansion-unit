@@ -11,14 +11,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /*
-	Chack use post top page
-	Chack post type info
-	Archive title
-	Page description
-	vk_is_plugin_active
-	Sanitize
-	Post Type Check Box
-	vk_is_checked
+  Chack use post top page
+  Chack post type info
+  Archive title
+  Page description
+  vk_is_plugin_active
+  Sanitize
+  Post Type Check Box
+  Taxonomy Check Box
+  vk_is_checked
 */
 
 if ( ! function_exists( 'vk_is_template_tags_exist' ) ) {
@@ -39,7 +40,7 @@ if ( ! function_exists( 'vk_is_excerpt' ) ) {
 
 
 /*
-	Chack use post top page
+  Chack use post top page
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_get_page_for_posts' ) ) {
 	function vk_get_page_for_posts() {
@@ -58,31 +59,54 @@ if ( ! function_exists( 'vk_get_page_for_posts' ) ) {
 
 
 /*
-	Chack post type info
+  Chack post type info
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_get_post_type' ) ) {
+	/**
+	 * 現在の画面に対応する投稿タイプの情報を取得する。
+	 *
+	 * 管理画面では、表示中の投稿・URL の投稿タイプ指定・URL の投稿 ID 指定の順に調べ、スラッグだけを返す。
+	 * URL の投稿 ID 指定から調べるのは、現在の利用者がその投稿を閲覧できる場合だけ。
+	 * 公開側では、表示中の投稿・メインクエリなどから調べ、表示名とアーカイブの URL も返す。
+	 *
+	 * @return array {
+	 *     投稿タイプの情報。
+	 *
+	 *     @type string|false $slug 投稿タイプのスラッグ。管理画面で確定できないときは false。
+	 *     @type string       $name 投稿タイプの表示名。公開側で、投稿タイプが登録されているときだけ入る。
+	 *     @type string|false $url  投稿タイプのアーカイブの URL。公開側だけ入る。
+	 * }
+	 */
 	function vk_get_post_type() {
 
 		$postType = array();
 
-		// WP-CLI / cron 等では REQUEST_URI が未設定になり得るため、strpos() に null が渡らないよう既定値を与える。
-		// REQUEST_URI can be unset under WP-CLI / cron, so default it to avoid passing null to strpos().
-		$url = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
-
 		// 管理画面の投稿タイプ
-		// ※ phpunitで is_admin()判定が効かない場合のため strpos( $url, 'wp-admin' ) を使用
-		if ( is_admin() || strpos( $url, 'wp-admin' ) ) {
+		// 管理画面かどうかは WordPress 標準の is_admin() だけで判定する（URL の文字列からは判定しない）。
+		if ( is_admin() ) {
 			global $post;
 			$postType['slug'] = get_post_type( $post );
 			if ( ! $postType['slug'] ) {
-				if ( ! empty( $_GET['post_type'] ) ) {
-					$postType['slug'] = $_GET['post_type'];
-				} elseif ( ! empty( $_GET['post'] ) ) {
-					$admin_post = get_post( $_GET['post'] );
-					if ( ! empty( $admin_post->post_type ) ) {
-						$postType['slug'] = $admin_post->post_type;
+				// この分岐は状態を変更しない読み取り専用の判定のため、ノンス検証は不要。
+				// 投稿タイプのスラッグは英数字・アンダースコア・ハイフンのみのため、sanitize_key() で情報は落ちない。
+				// phpcs:disable WordPress.Security.NonceVerification.Recommended
+				// URL に post_type[]=post のように配列で付いた場合は、post_type の指定が無いときと同じ扱いにする。
+				// WordPress 5.8 以前の sanitize_key() は値の型を確かめないため、PHP 8.0 以上で配列を渡すと TypeError（致命的エラー）になる。
+				if ( ! empty( $_GET['post_type'] ) && is_string( $_GET['post_type'] ) ) {
+					$postType['slug'] = sanitize_key( wp_unslash( $_GET['post_type'] ) );
+				} elseif ( ! empty( $_GET['post'] ) && ( is_int( $_GET['post'] ) || is_string( $_GET['post'] ) ) ) {
+					// 配列や数字以外を含む値を absint() に通すと、無関係な投稿 ID に化けて別の投稿の投稿タイプを返してしまうため、正の整数として読める値のときだけ投稿を引く。
+					$admin_post_id = wp_unslash( $_GET['post'] );
+					if ( is_int( $admin_post_id ) || ctype_digit( $admin_post_id ) ) {
+						$admin_post = get_post( absint( $admin_post_id ) );
+						// 閲覧できない投稿の投稿タイプは返さず、投稿タイプが確定しないときと同じ扱いにする。
+						// 投稿タイプの取得は読み取りの処理のため、編集権限ではなく閲覧権限で確かめる。
+						if ( ! empty( $admin_post->post_type ) && current_user_can( 'read_post', $admin_post->ID ) ) {
+							$postType['slug'] = $admin_post->post_type;
+						}
 					}
 				}
+				// phpcs:enable WordPress.Security.NonceVerification.Recommended
 			}
 			return $postType;
 		}
@@ -92,8 +116,11 @@ if ( ! function_exists( 'vk_get_post_type' ) ) {
 		$page_for_posts   = vk_get_page_for_posts();
 		$postType['slug'] = get_post_type();
 		if ( ! $postType['slug'] ) {
+
 			if ( isset( $wp_query->query_vars['post_type'] ) && $wp_query->query_vars['post_type'] ) {
+
 				$postType['slug'] = $wp_query->query_vars['post_type'];
+
 				// メインクエリに post_type を配列で指定した場合（例: pre_get_posts で array( 'event', 'page' ) を set）への対策.
 				// slug は文字列前提で利用されるため、配列の場合は先頭要素を採用して文字列に正規化する.
 				// これをしないと後続の 'post-type-' . $slug 等で "Array to string conversion" Warning が発生する.
@@ -106,9 +133,11 @@ if ( ! function_exists( 'vk_get_post_type' ) ) {
 					// Case of tax archive and no posts
 					$taxonomy         = $wp_query->queried_object->taxonomy;
 					$postType['slug'] = get_taxonomy( $taxonomy )->object_type[0];
+
 				} else {
 					// Case of no tax query and no post type query and no posts
 					$postType['slug'] = 'post';
+
 				} // if ( ! empty( $wp_query->queried_object->taxonomy ) ) {
 			}
 		}
@@ -142,7 +171,7 @@ if ( ! function_exists( 'vk_get_post_type' ) ) {
 }
 
 /*
-	Archive title
+  Archive title
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_get_the_archive_title' ) ) {
 	function vk_get_the_archive_title() {
@@ -201,7 +230,7 @@ if ( ! function_exists( 'vk_get_the_archive_title' ) ) {
 
 
 /*
-	Page description
+  Page description
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_get_page_description' ) ) {
 	function vk_get_page_description() {
@@ -275,7 +304,9 @@ if ( ! function_exists( 'vk_get_page_description' ) ) {
 			$page_description = get_bloginfo( 'description' );
 		}
 		global $paged;
-		if ( $paged != '0' ) {
+		// 検索・404 では $page_description が空文字になり得るため、空のときは
+		// 「[2ページ目] 」のようにページ数表記だけが付いた説明文にならないようにする。
+		if ( $paged != '0' && '' !== $page_description ) {
 			$page_description = '[' . sprintf( __( 'Page of %s', 'vk-all-in-one-expansion-unit' ), $paged ) . '] ' . $page_description;
 		}
 		// This filter (vkExUnit_pageDescriptionCustom) is deprecated.
@@ -290,7 +321,7 @@ if ( ! function_exists( 'vk_get_page_description' ) ) {
 
 		しかし、ここで do_shortcode 入れるとWooCommerceなどのエラーメッセージが正常に表示されなくなる。
 		なので、ショートコードの実行は行わないが、ショートコードの引き値としての " は不具合の原因となるので
-		" esc_attr でエスケープを実施する
+		 " esc_attr でエスケープを実施する
 		本来ショートコードが出る場合は適切に抜粋欄に記入して運用でカバーする。
 		動的ブロックの場合も同様とする。
 		*/
@@ -317,7 +348,7 @@ if ( ! function_exists( 'vk_get_page_description' ) ) {
 }
 
 /*
-	vk_is_plugin_active
+  vk_is_plugin_active
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_is_plugin_active' ) ) {
 	function vk_is_plugin_active( $plugin_path = '' ) {
@@ -333,15 +364,23 @@ if ( ! function_exists( 'vk_is_plugin_active' ) ) {
 }
 
 /*
-	Sanitize
+  Sanitize
 /*-------------------------------------------*/
-if ( ! function_exists( 'veu_sanitize_boolean' ) ) {
-	function veu_sanitize_boolean( $input ) {
+if ( ! function_exists( 'vk_sanitize_boolean' ) ) {
+	function vk_sanitize_boolean( $input ) {
 		if ( $input == true ) {
 			return true;
 		} else {
 			return false;
 		}
+	}
+}
+
+// veu_sanitize_radio() と同様、PAD には template-tags.php しか配られないため、
+// veu_sanitize_boolean() もここに guarded なエイリアスとして残す（詳細は template-tags/README.md）。
+if ( ! function_exists( 'veu_sanitize_boolean' ) ) {
+	function veu_sanitize_boolean( $input ) {
+		return vk_sanitize_boolean( $input );
 	}
 }
 
@@ -360,7 +399,6 @@ if ( ! function_exists( 'vk_sanitize_number' ) ) {
 if ( ! function_exists( 'vk_sanitize_array' ) ) {
 	function vk_sanitize_array( $input ) {
 		// $input が配列でない場合に「Undefined variable $return」警告とならないよう先に初期化する。
-		// Initialize first so a non-array $input does not trigger an "Undefined variable $return" warning.
 		$return = array();
 		if ( is_array( $input ) ) {
 			foreach ( $input as $key => $value ) {
@@ -372,7 +410,7 @@ if ( ! function_exists( 'vk_sanitize_array' ) ) {
 }
 
 /*
-	Post Type Check Box
+  Post Type Check Box
 /*-------------------------------------------*/
 /**
  * 投稿タイプのチェックボックスを表示する関数
@@ -411,7 +449,6 @@ if ( ! function_exists( 'vk_the_post_type_check_list' ) ) {
 				echo '<input type="checkbox" name="' . esc_attr( $args['name'] ) . '[' . esc_attr( $key ) . ']"' . $id . ' value="true"' . $checked . ' />';
 				echo ' ' . esc_html( $value->label );
 				// スラッグは分類の手がかりとして表示するため、翻訳関数には通さない（自然言語ではないため i18n 対象外）。
-				// The slug is shown as a disambiguation cue and is intentionally not passed through a translation function (not natural language).
 				echo ' <span class="description">(<code>' . esc_html( $key ) . '</code>)</span>';
 				echo '</label></li>';
 			}
@@ -421,19 +458,11 @@ if ( ! function_exists( 'vk_the_post_type_check_list' ) ) {
 }
 
 /*
-	Taxonomy Check Box
+  Taxonomy Check Box
 /*-------------------------------------------*/
 /**
- * Display a checkbox list of taxonomies.
  * タクソノミーのチェックボックスを表示する関数。
  *
- * Newly added as a taxonomy version of vk_the_post_type_check_list(), following the same
- * conventions (markup structure, escaping, function_exists guard). The caller passes the
- * target taxonomies via the 'taxonomies' argument; which taxonomies to list is decided by
- * the caller's own domain logic, not by this generic display helper. Unlike the post type
- * version, the 'id' argument only supports the per-key array form: the post type version's
- * string-keyed fallback (`$args['name'][$key]`) can never be reached because 'name' is always
- * a plain string here, so that dead branch was intentionally dropped in this new function.
  * vk_the_post_type_check_list() と同じ作法（構造・エスケープ・function_exists ガード）で、
  * タクソノミー版として新設。対象となるタクソノミーは呼び出し元が 'taxonomies' 引数で渡す
  * （どのタクソノミーを一覧に載せるかの絞り込み条件は呼び出し元のドメインロジックに委ねる）。
@@ -442,30 +471,18 @@ if ( ! function_exists( 'vk_the_post_type_check_list' ) ) {
  * 死んだ分岐であり、この新規関数では意図的に落としている。
  *
  * @param  array $args {
- *     Settings for the checkbox display. チェックボックス表示用の設定。
+ *     チェックボックス表示用の設定。
  *
- *     @type WP_Taxonomy[] $taxonomies         Taxonomy objects to display, keyed by taxonomy name.
- *                                              表示対象のタクソノミーオブジェクトの配列（キーはタクソノミー名）。
- *     @type string        $name               Base for the checkbox name attribute (e.g. 'vkExUnit_sitemap_options[excludeTaxonomies]').
- *                                              チェックボックスの name 属性のベース（例: 'vkExUnit_sitemap_options[excludeTaxonomies]'）。
- *     @type array         $checked            Saved values holding the checked state (taxonomy name => 'true' etc.).
- *                                              チェック状態を持つ保存済みの値（タクソノミー名 => 'true' 等）。
- *     @type array         $id                 Optional per-taxonomy id attribute values, keyed by taxonomy name.
- *                                              タクソノミー名ごとの id 属性を指定する場合の配列。
- *     @type string[]      $exclude_taxonomies Taxonomy names to leave out of the list.
- *                                              一覧から除外するタクソノミー名の配列。
- *     @type string        $empty_message      Message shown instead of the list when 'taxonomies' is empty.
- *                                              Kept as an argument (rather than hard-coded) so callers
- *                                              outside the sitemap "exclude taxonomy" use case can supply
- *                                              their own wording.
- *                                              'taxonomies' が空の場合に一覧の代わりに表示する文言。
+ *     @type WP_Taxonomy[] $taxonomies         表示対象のタクソノミーオブジェクトの配列（キーはタクソノミー名）。
+ *     @type string        $name               チェックボックスの name 属性のベース（例: 'vkExUnit_sitemap_options[excludeTaxonomies]'）。
+ *     @type array         $checked            チェック状態を持つ保存済みの値（タクソノミー名 => 'true' 等）。
+ *     @type array         $id                 タクソノミー名ごとの id 属性を指定する場合の配列。
+ *     @type string[]      $exclude_taxonomies 一覧から除外するタクソノミー名の配列。
+ *     @type string        $empty_message      'taxonomies' が空の場合に一覧の代わりに表示する文言。
  *                                              サイトマップの「除外タクソノミー」以外の用途で再利用しても
  *                                              文言が破綻しないよう、決め打ちにせず引数化している。
  * }
- * @return void Outputs markup directly via echo; nothing is returned. When 'taxonomies' is
- *              empty, outputs 'empty_message' instead of an empty list so the admin can tell
- *              "nothing to exclude" apart from a broken display.
- *              直接 echo で出力するため返り値はなし。'taxonomies' が空の場合は、空の一覧ではなく
+ * @return void 直接 echo で出力するため返り値はなし。'taxonomies' が空の場合は、空の一覧ではなく
  *              'empty_message' を出す（「対象が無い」と「表示が壊れている」を区別できるように）。
  */
 if ( ! function_exists( 'vk_the_taxonomy_check_list' ) ) {
@@ -495,7 +512,6 @@ if ( ! function_exists( 'vk_the_taxonomy_check_list' ) ) {
 				echo '<input type="checkbox" name="' . esc_attr( $args['name'] ) . '[' . esc_attr( $key ) . ']"' . $id . ' value="true"' . $checked . ' />';
 				echo ' ' . esc_html( $value->label );
 				// スラッグは分類の手がかりとして表示するため、翻訳関数には通さない（自然言語ではないため i18n 対象外）。
-				// The slug is shown as a disambiguation cue and is intentionally not passed through a translation function (not natural language).
 				echo ' <span class="description">(<code>' . esc_html( $key ) . '</code>)</span>';
 				echo '</label></li>';
 			}
