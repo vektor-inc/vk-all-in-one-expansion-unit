@@ -11,15 +11,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /*
-  Chack use post top page
-  Chack post type info
-  Archive title
-  Page description
-  vk_is_plugin_active
-  Sanitize
-  Post Type Check Box
-  Taxonomy Check Box
-  vk_is_checked
+	Chack use post top page
+	Chack post type info
+	Archive title
+	Page description
+	vk_is_plugin_active
+	Sanitize
+	Post Type Check Box
+	Taxonomy Check Box
+	vk_is_checked
 */
 
 if ( ! function_exists( 'vk_is_template_tags_exist' ) ) {
@@ -40,7 +40,7 @@ if ( ! function_exists( 'vk_is_excerpt' ) ) {
 
 
 /*
-  Chack use post top page
+	Chack use post top page
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_get_page_for_posts' ) ) {
 	function vk_get_page_for_posts() {
@@ -59,7 +59,7 @@ if ( ! function_exists( 'vk_get_page_for_posts' ) ) {
 
 
 /*
-  Chack post type info
+	Chack post type info
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_get_post_type' ) ) {
 	/**
@@ -116,9 +116,7 @@ if ( ! function_exists( 'vk_get_post_type' ) ) {
 		$page_for_posts   = vk_get_page_for_posts();
 		$postType['slug'] = get_post_type();
 		if ( ! $postType['slug'] ) {
-
 			if ( isset( $wp_query->query_vars['post_type'] ) && $wp_query->query_vars['post_type'] ) {
-
 				$postType['slug'] = $wp_query->query_vars['post_type'];
 
 				// メインクエリに post_type を配列で指定した場合（例: pre_get_posts で array( 'event', 'page' ) を set）への対策.
@@ -133,11 +131,9 @@ if ( ! function_exists( 'vk_get_post_type' ) ) {
 					// Case of tax archive and no posts
 					$taxonomy         = $wp_query->queried_object->taxonomy;
 					$postType['slug'] = get_taxonomy( $taxonomy )->object_type[0];
-
 				} else {
 					// Case of no tax query and no post type query and no posts
 					$postType['slug'] = 'post';
-
 				} // if ( ! empty( $wp_query->queried_object->taxonomy ) ) {
 			}
 		}
@@ -171,7 +167,7 @@ if ( ! function_exists( 'vk_get_post_type' ) ) {
 }
 
 /*
-  Archive title
+	Archive title
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_get_the_archive_title' ) ) {
 	function vk_get_the_archive_title() {
@@ -230,7 +226,7 @@ if ( ! function_exists( 'vk_get_the_archive_title' ) ) {
 
 
 /*
-  Page description
+	Page description
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_get_page_description' ) ) {
 	function vk_get_page_description() {
@@ -321,7 +317,7 @@ if ( ! function_exists( 'vk_get_page_description' ) ) {
 
 		しかし、ここで do_shortcode 入れるとWooCommerceなどのエラーメッセージが正常に表示されなくなる。
 		なので、ショートコードの実行は行わないが、ショートコードの引き値としての " は不具合の原因となるので
-		 " esc_attr でエスケープを実施する
+		" esc_attr でエスケープを実施する
 		本来ショートコードが出る場合は適切に抜粋欄に記入して運用でカバーする。
 		動的ブロックの場合も同様とする。
 		*/
@@ -348,7 +344,7 @@ if ( ! function_exists( 'vk_get_page_description' ) ) {
 }
 
 /*
-  vk_is_plugin_active
+	vk_is_plugin_active
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_is_plugin_active' ) ) {
 	function vk_is_plugin_active( $plugin_path = '' ) {
@@ -364,7 +360,7 @@ if ( ! function_exists( 'vk_is_plugin_active' ) ) {
 }
 
 /*
-  Sanitize
+	Sanitize
 /*-------------------------------------------*/
 if ( ! function_exists( 'vk_sanitize_boolean' ) ) {
 	function vk_sanitize_boolean( $input ) {
@@ -410,7 +406,7 @@ if ( ! function_exists( 'vk_sanitize_array' ) ) {
 }
 
 /*
-  Post Type Check Box
+	Post Type Check Box
 /*-------------------------------------------*/
 /**
  * 投稿タイプのチェックボックスを表示する関数
@@ -458,7 +454,7 @@ if ( ! function_exists( 'vk_the_post_type_check_list' ) ) {
 }
 
 /*
-  Taxonomy Check Box
+	Taxonomy Check Box
 /*-------------------------------------------*/
 /**
  * タクソノミーのチェックボックスを表示する関数。

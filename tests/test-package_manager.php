@@ -165,18 +165,18 @@ class PackageManagerTest extends WP_UnitTestCase {
 		$test_array = array(
 			// 未保存（初期値）：無効のまま
 			array(
-				'options'  => false,
-				'correct'  => false,
+				'options' => false,
+				'correct' => false,
 			),
 			// 明示的に無効
 			array(
-				'options'  => array( 'active_disable_random_redirect' => false ),
-				'correct'  => false,
+				'options' => array( 'active_disable_random_redirect' => false ),
+				'correct' => false,
 			),
 			// 有効：フィルターが登録され、転送が止まる
 			array(
-				'options'  => array( 'active_disable_random_redirect' => true ),
-				'correct'  => true,
+				'options' => array( 'active_disable_random_redirect' => true ),
+				'correct' => true,
 			),
 		);
 
