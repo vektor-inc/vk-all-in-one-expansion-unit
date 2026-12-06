@@ -110,7 +110,7 @@ const createHostPost = ( title: string, ctaId: number ): number => {
 const gotoClassicCtaEditor = async (
 	page: Page,
 	ctaId: number
-): Promise< void > => {
+): Promise<void> => {
 	await page.goto(
 		`/wp-admin/post.php?post=${ ctaId }&action=edit&veu_e2e_classic=1`
 	);
@@ -125,10 +125,7 @@ const gotoClassicCtaEditor = async (
  * @param page  Playwright の Page.
  * @param ctaId 保存対象の CTA の投稿 ID.
  */
-const submitClassicForm = async (
-	page: Page,
-	ctaId: number
-): Promise< void > => {
+const submitClassicForm = async ( page: Page, ctaId: number ): Promise<void> => {
 	// 保存前と保存後の URL がほぼ同じため、先に POST 応答の監視を開始する。
 	const saveResponse = page.waitForResponse(
 		( response ) =>
@@ -203,7 +200,7 @@ const VEU_SIDEBAR_NAME = 'VK All in One Expansion Unit';
  *
  * @param page Playwright の Page.
  */
-const openVeuSidebar = async ( page: Page ): Promise< void > => {
+const openVeuSidebar = async ( page: Page ): Promise<void> => {
 	// エディタのヘッダー ( Options ボタン等 ) が操作できる状態になるまで待つ。
 	// 初回表示の Welcome guide モーダルが出ていると、背後のアプリ全体が aria-hidden に
 	// なり、getByRole の「Options」「サイドバーのトグル」が見えなくなって何も見つからない
@@ -211,10 +208,8 @@ const openVeuSidebar = async ( page: Page ): Promise< void > => {
 	// Options ボタンとモーダルのどちらが先に現れても進めるようにし、モーダルが出ていれば
 	// Esc で閉じる ( 固定スリープではなく、実際に閉じるまで待つ ) 。
 	const welcomeModal = page.locator( '.components-modal__frame' );
-	const optionsButton = page
-		.getByRole( 'button', { name: 'Options' } )
-		.first();
-	const closeWelcomeModalIfPresent = async (): Promise< void > => {
+	const optionsButton = page.getByRole( 'button', { name: 'Options' } ).first();
+	const closeWelcomeModalIfPresent = async (): Promise<void> => {
 		if ( await welcomeModal.isVisible() ) {
 			await page.keyboard.press( 'Escape' );
 			await welcomeModal.waitFor( { state: 'hidden', timeout: 10000 } );
@@ -298,12 +293,10 @@ const injectAndSelectRawOption = async (
 	page: Page,
 	selector: string,
 	value: string
-): Promise< void > => {
+): Promise<void> => {
 	await page.evaluate(
 		( { selector: sel, value: v } ) => {
-			const select = document.querySelector(
-				sel
-			) as HTMLSelectElement | null;
+			const select = document.querySelector( sel ) as HTMLSelectElement | null;
 			if ( ! select ) {
 				throw new Error( `select not found: ${ sel }` );
 			}
@@ -332,14 +325,10 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 		try {
 			// 保存前の値を先にアサートする ( 保存が空振りしても一致してしまう誤判定を防ぐ )。
 			// left をベースラインとして書き込み、既定値 right とは異なることを確認しておく。
-			updatePostMetaTolerateNoop(
-				ctaId,
-				'vkExUnit_cta_img_position',
-				'left'
-			);
-			expect(
-				getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' )
-			).toEqual( [ 'left' ] );
+			updatePostMetaTolerateNoop( ctaId, 'vkExUnit_cta_img_position', 'left' );
+			expect( getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' ) ).toEqual( [
+				'left',
+			] );
 
 			await gotoClassicCtaEditor( page, ctaId );
 			// ブラウザの <select> 制約を無視し、攻撃用の値を直接選択させて実フォームで送信する。
@@ -352,9 +341,9 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 
 			// 送信した攻撃用の値そのものは保存されず、既定値 ( right ) に丸められていること。
 			// ( ベースラインが left だったため、変化していれば「実際に保存処理が走った」ことも保証できる )。
-			expect(
-				getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' )
-			).toEqual( [ IMAGE_POSITION_DEFAULT ] );
+			expect( getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' ) ).toEqual( [
+				IMAGE_POSITION_DEFAULT,
+			] );
 		} finally {
 			deletePostsTolerateMissing( [ ctaId ] );
 		}
@@ -381,15 +370,13 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 			] );
 
 			// 前提となる「不正値が本当に DB に入っている」ことを先に確認する。
-			expect(
-				getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' )
-			).toEqual( [ MALICIOUS_IMAGE_POSITION ] );
+			expect( getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' ) ).toEqual( [
+				MALICIOUS_IMAGE_POSITION,
+			] );
 
 			hostId = createHostPost( 'A2 Output Escaping Host Post', ctaId );
 
-			await page.goto( `/?p=${ hostId }`, {
-				waitUntil: 'domcontentloaded',
-			} );
+			await page.goto( `/?p=${ hostId }`, { waitUntil: 'domcontentloaded' } );
 
 			// 画像位置クラスを持つ要素自体は1つだけ描画され、そのクラス値が
 			// エスケープされた攻撃用文字列を含む1つの属性値として保持されていること
@@ -418,11 +405,7 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 			let hostId = 0;
 			try {
 				// 画像が無いと位置クラスが出力されないため、ダミーの添付IDを設定する。
-				updatePostMetaTolerateNoop(
-					ctaId,
-					'vkExUnit_cta_img',
-					'999999'
-				);
+				updatePostMetaTolerateNoop( ctaId, 'vkExUnit_cta_img', '999999' );
 
 				// 保存前の値を先にアサートする。対象の position とは異なる値をベースラインにする。
 				const baseline = position === 'right' ? 'left' : 'right';
@@ -451,16 +434,12 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 					`B1 Position ${ position } Host Post`,
 					ctaId
 				);
-				await page.goto( `/?p=${ hostId }`, {
-					waitUntil: 'domcontentloaded',
-				} );
+				await page.goto( `/?p=${ hostId }`, { waitUntil: 'domcontentloaded' } );
 				await expect(
 					page.locator( `.cta_body_image_${ position }` )
 				).toHaveCount( 1 );
 			} finally {
-				deletePostsTolerateMissing(
-					[ ctaId, hostId ].filter( Boolean )
-				);
+				deletePostsTolerateMissing( [ ctaId, hostId ].filter( Boolean ) );
 			}
 		} );
 	}
@@ -476,9 +455,9 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 				'vkExUnit_cta_img_position',
 				IMAGE_POSITION_DEFAULT
 			);
-			expect(
-				getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' )
-			).toEqual( [ IMAGE_POSITION_DEFAULT ] );
+			expect( getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' ) ).toEqual( [
+				IMAGE_POSITION_DEFAULT,
+			] );
 
 			// クエリパラメータを付けないため、既定のブロックエディタで開く
 			// ( CTA 投稿タイプは __back_compat_meta_box によりクラシックメタボックスが
@@ -502,10 +481,7 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 			// 保存ボタンのラベルは WordPress のバージョンで Update / Save と変わるため決め打ちしない。
 			await page
 				.getByRole( 'region', { name: 'Editor top bar' } )
-				.getByRole( 'button', {
-					name: /^(Saved|Save|Update)$/,
-					exact: true,
-				} )
+				.getByRole( 'button', { name: /^(Saved|Save|Update)$/, exact: true } )
 				.click();
 
 			// 保存完了はスナックバー通知で判定する（固定スリープにしない）。
@@ -517,9 +493,9 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 
 			// DB には「行が無い」( [] ) ではなく「空文字で1行存在する」( [""] ) 状態で保存され、
 			// Right ( "right" ) に化けていないこと。
-			expect(
-				getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' )
-			).toEqual( [ '' ] );
+			expect( getPostMetaRaw( ctaId, 'vkExUnit_cta_img_position' ) ).toEqual( [
+				'',
+			] );
 		} finally {
 			deletePostsTolerateMissing( [ ctaId ] );
 		}
@@ -534,17 +510,13 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 			await gotoClassicCtaEditor( page, ctaId );
 
 			// タイトル欄はクラシック編集画面共通の #title ( ブロックエディタの iframe を経由しない )。
-			await page
-				.locator( '#title' )
-				.fill(
-					'Line1<br>Line2<script>window.__veuXssFired = true;</script>'
-				);
+			await page.locator( '#title' ).fill(
+				'Line1<br>Line2<script>window.__veuXssFired = true;</script>'
+			);
 			await submitClassicForm( page, ctaId );
 
 			hostId = createHostPost( 'B3 Title Host Post', ctaId );
-			await page.goto( `/?p=${ hostId }`, {
-				waitUntil: 'domcontentloaded',
-			} );
+			await page.goto( `/?p=${ hostId }`, { waitUntil: 'domcontentloaded' } );
 
 			const titleLocator = page.locator( '.cta_title' );
 			// <br> は保持されるため2行に分かれて描画される。
@@ -553,9 +525,7 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 			await expect( titleLocator.locator( 'script' ) ).toHaveCount( 0 );
 			// script が実行されていないこと ( 対照として window フラグが立っていないことを確認 )。
 			const scriptFired = await page.evaluate(
-				() =>
-					( window as unknown as Record< string, unknown > )
-						.__veuXssFired
+				() => ( window as unknown as Record<string, unknown> ).__veuXssFired
 			);
 			expect( scriptFired ).toBeUndefined();
 		} finally {
@@ -578,9 +548,7 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 			await page
 				.locator( 'input#vkExUnit_cta_url' )
 				.fill( 'https://example.com/' );
-			await page
-				.locator( '#vkExUnit_cta_button_text' )
-				.fill( 'Click me' );
+			await page.locator( '#vkExUnit_cta_button_text' ).fill( 'Click me' );
 			// class 以外の属性 ( onclick ) を含む <i> タグを入力する。
 			await page
 				.locator( '#vkExUnit_cta_button_icon_before' )
@@ -588,9 +556,7 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 			await submitClassicForm( page, ctaId );
 
 			hostId = createHostPost( 'B4 Button Icon Host Post', ctaId );
-			await page.goto( `/?p=${ hostId }`, {
-				waitUntil: 'domcontentloaded',
-			} );
+			await page.goto( `/?p=${ hostId }`, { waitUntil: 'domcontentloaded' } );
 
 			// アイコン用に新規生成される <i class="... font_icon" aria-hidden="true"> にのみ
 			// class 属性を含み、onclick 等の属性は出力に残っていないこと。
@@ -601,9 +567,9 @@ test.describe( 'CTA image position / Stored XSS 回帰 (#1434, #1439)', () => {
 			// ページ全体には SNS シェアボタン等、本機能と無関係な正当な onclick 属性がある
 			// ( 例: sb_icon_inner の window.open ポップアップ ) ため、CTA の描画範囲 ( .veu_cta )
 			// に限定して onclick が混入していないことを確認する。
-			await expect( page.locator( '.veu_cta [onclick]' ) ).toHaveCount(
-				0
-			);
+			await expect(
+				page.locator( '.veu_cta [onclick]' )
+			).toHaveCount( 0 );
 		} finally {
 			deletePostsTolerateMissing( [ ctaId, hostId ].filter( Boolean ) );
 		}
