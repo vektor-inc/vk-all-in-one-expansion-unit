@@ -163,8 +163,12 @@ const VEU_SIDEBAR_NAME = 'VK All in One Expansion Unit';
  * 開いているのに B-2 がタイムアウトする」事象が実機で確認されたのは、負荷による
  * 読み込み遅延ではなく、その環境のユーザー設定でこのサイドバーがピン留めされて
  * いなかったため（安藤さんのレビューで機構的にほぼ確定）。ヘッダーのボタンが
- * 短時間で現れない場合は Options メニューを開き、Plugins セクションの
- * チェックボックス項目（同じ VEU_SIDEBAR_NAME）をクリックする。
+ * 短時間で現れない場合は Options メニューを開き、チェックボックス項目
+ * （同じ VEU_SIDEBAR_NAME）をクリックする。WordPress 7.1 以前は項目が Options
+ * メニュー直下に並び、7.2 以降は「Panels」サブメニューの中に移る
+ * （https://make.wordpress.org/core/2026/11/11/editor-the-options-and-view-menus-now-use-the-new-menu-component/ ）。
+ * 直下に項目が無く「Panels」だけがあるときに限りサブメニューを開いてから押すため、
+ * どちらの版でも通る。
  *
  * 【冪等にしている理由】ヘッダーボタン・メニュー項目とも開閉の「トグル」であり、
  * 現在の開閉状態を見ずに押すと、既に開いている状態では逆に閉じてしまう。
@@ -187,7 +191,7 @@ const VEU_SIDEBAR_NAME = 'VK All in One Expansion Unit';
  * 状態判定に使われるため、誤マッチした場合の結果が「見つからず loud に落ちる」
  * ではなく「開いていると誤認して何もせず先へ進む」に変わる。厳密化しておく）。
  *
- * 【フォールバックが不具合を隠さないか】ヘッダーボタン・Options メニュー項目の
+ * 【フォールバックが不具合を隠さないか】ヘッダーボタン・Options メニュー項目 ( 7.2 では Panels サブメニュー内 ) の
  * どちらも `registerPlugin` + `PluginSidebar` の登録が前提のため、パネル
  * スクリプトの読み込み・登録自体が失敗した場合は両方とも消える。その場合は
  * フォールバックしても最終的に `getByLabel( 'Image position' )` の
@@ -249,10 +253,29 @@ const openVeuSidebar = async ( page: Page ): Promise<void> => {
 	// Options が先に出てモーダルが少し遅れて現れた場合に備え、押す直前にもう一度確認する。
 	await closeWelcomeModalIfPresent();
 	await optionsButton.click( { timeout: 30000 } );
-	await page
+
+	// WordPress 7.1 以前は Options メニューの直下にプラグインの項目 ( menuitemcheckbox ) が
+	// 並ぶ。WordPress 7.2 以降は新しいメニュー部品へ置き換わり、プラグインの項目は
+	// 「Panels」サブメニュー ( role=menuitem, name=Panels ) の中へ移る
+	// ( 7.2 RC5 の実機で確認: Options メニュー → menuitem「Panels」→ サブメニュー内に
+	//   menuitemcheckbox「VK All in One Expansion Unit」 ) 。
+	// どちらの並びでも押せるよう、直下の項目か「Panels」のどちらかが現れるまで待ち、
+	// 直下に項目が無く「Panels」だけがあるときに限りサブメニューを開く。
+	// どちらも現れなければここで時間切れになり、loud に失敗する ( 不具合を隠さない )。
+	const sidebarMenuItem = page
 		.getByRole( 'menuitemcheckbox', { name: VEU_SIDEBAR_NAME } )
+		.first();
+	const panelsSubmenu = page
+		.getByRole( 'menuitem', { name: 'Panels', exact: true } )
+		.first();
+	await sidebarMenuItem
+		.or( panelsSubmenu )
 		.first()
-		.click();
+		.waitFor( { state: 'visible', timeout: 30000 } );
+	if ( ! ( await sidebarMenuItem.isVisible() ) ) {
+		await panelsSubmenu.click();
+	}
+	await sidebarMenuItem.click();
 };
 
 /**
