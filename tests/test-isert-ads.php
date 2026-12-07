@@ -8,10 +8,15 @@
 cd $(wp plugin path --dir vk-all-in-one-expansion-unit)
 bash bin/install-wp-tests.sh wordpress_test root 'WordPress' localhost latest
  */
+
+require_once __DIR__ . '/helpers/trait-veu-textarea-values.php';
+
 /**
  * WidgetPage test case.
  */
 class InsertAdsTest extends WP_UnitTestCase {
+
+	use VEU_Test_Textarea_Values;
 
 	/**
 	 * vExUnit_Ads::sanitize_config() は before/more/after が未送信でも
@@ -342,25 +347,19 @@ class InsertAdsTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * 設定画面の HTML から、広告の入力欄（textarea）の値をブラウザと同じ読み方で取り出す。
-	 * Read the values of the ad fields (textarea) from the settings page HTML the way a browser does.
+	 * 設定画面の HTML から、広告の入力欄（textarea）の値を、挿入位置ごとにブラウザと同じ読み方で取り出す。
+	 * Read the values of the ad fields (textarea) from the settings page HTML, per insert position, the way a browser does.
 	 *
-	 * HTML の仕様どおり、中身は最初の </textarea> までで、開始タグ直後の改行 1 つは捨て、文字参照は文字に戻す。
-	 * Per the HTML spec, the content ends at the first </textarea>, one newline right after the start tag is dropped, and character references are decoded.
+	 * 読み方は VEU_Test_Textarea_Values::get_textarea_values() による。
+	 * The reading is done by VEU_Test_Textarea_Values::get_textarea_values().
 	 *
 	 * @param string $html 設定画面の HTML / The settings page HTML.
 	 * @return array 'before' / 'more' / 'after' ごとの入力欄の値の配列 / Field values keyed by 'before' / 'more' / 'after'.
 	 */
 	private function get_ad_textarea_values( $html ) {
-		$values = array(
-			'before' => array(),
-			'more'   => array(),
-			'after'  => array(),
-		);
-		preg_match_all( '/<textarea[^>]*\bname="vkExUnit_Ads\[(before|more|after)\]\[\]"[^>]*>(.*?)<\/textarea[\s\/>]/is', $html, $matches, PREG_SET_ORDER );
-		foreach ( $matches as $match ) {
-			$value                 = preg_replace( '/^\r?\n/', '', $match[2] );
-			$values[ $match[1] ][] = html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$values = array();
+		foreach ( array( 'before', 'more', 'after' ) as $area ) {
+			$values[ $area ] = $this->get_textarea_values( $html, 'vkExUnit_Ads[' . $area . '][]' );
 		}
 		return $values;
 	}
