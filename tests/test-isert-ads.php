@@ -223,6 +223,148 @@ class InsertAdsTest extends WP_UnitTestCase {
 		}
 	}
 
+	/**
+	 * 設定画面の広告の入力欄に、保存した広告コードがそのまま表示され、表示された値を保存し直しても変わらないか。
+	 * Check that the ad code fields on the settings page show the saved ad code as-is, and that saving the shown values again does not change them.
+	 *
+	 * 設定画面の HTML を出力し、ブラウザと同じ読み方で入力欄の値を取り出して、メイン設定画面の保存処理へ送り直す。
+	 * Render the settings page HTML, read the field values the way a browser does, and send them back to the Main Setting save.
+	 */
+	public function test_render_configPage() {
+		global $vkExUnit_options;
+
+		// submit_button() は管理画面でのみ読み込まれるため、テストでは手動で読み込む。
+		// submit_button() is only loaded on admin screens, so load it manually in the test.
+		require_once ABSPATH . 'wp-admin/includes/template.php';
+
+		// 保存対象の一覧（グローバル変数）を退避し、テストの最後に戻す。
+		// Back up the list of save targets (a global) and restore it at the end of the test.
+		$backup_vkexunit_options = $vkExUnit_options;
+
+		// 広告設定が保存対象に登録されていなければ登録する。
+		// Register the ad settings as a save target when they are not registered yet.
+		$option_names = is_array( $vkExUnit_options ) ? wp_list_pluck( $vkExUnit_options, 'option_name' ) : array();
+		if ( ! in_array( 'vkExUnit_Ads', $option_names, true ) ) {
+			vExUnit_Ads::instance()->option_init();
+		}
+
+		// URL の &amp; を含む画像の広告。
+		// An image ad with &amp; in the URL.
+		$amp_ad = '<a href="https://example.com/?a=1&amp;b=2"><img src="https://example.com/ad.png?w=300&amp;h=250" alt="Ad"></a>';
+		// &lt; &gt; で < > を文字として表示する広告。
+		// An ad that shows < > as text with &lt; &gt;.
+		$lt_ad = '<p class="ad-label">&lt;PR&gt; Sponsored &quot;link&quot;</p>';
+		// JavaScript の文字列に </textarea> を含む広告。
+		// An ad with </textarea> inside a JavaScript string.
+		$textarea_ad = "<script>\nvar html = \"<textarea></textarea>\";\nvar pattern = /\\d+/;\n</script>";
+		// 通常のリンクと画像を含む広告。
+		// An ordinary ad with a link and an image.
+		$link_ad = '<a href="https://example.com/" target="_blank" rel="noopener"><img src="https://example.com/ad.png" alt="Ad"></a>';
+
+		$test_cases = array(
+			array(
+				'test_condition_name' => '&amp; / &lt; / </textarea> を含む広告を 6 つの入力欄に保存 => 表示も再保存も入力どおり（正常系）',
+				'input'               => array(
+					'before' => array( $amp_ad, $lt_ad ),
+					'more'   => array( $textarea_ad, $amp_ad ),
+					'after'  => array( $lt_ad, $textarea_ad ),
+				),
+				'expected'            => array(
+					'before' => array( $amp_ad, $lt_ad ),
+					'more'   => array( $textarea_ad, $amp_ad ),
+					'after'  => array( $lt_ad, $textarea_ad ),
+				),
+			),
+			array(
+				'test_condition_name' => '通常のリンクと画像の広告を 1 つ目だけに保存 => 表示も再保存も入力どおり（正常系）',
+				'input'               => array(
+					'before' => array( $link_ad, '' ),
+					'more'   => array( $link_ad, '' ),
+					'after'  => array( $link_ad, '' ),
+				),
+				'expected'            => array(
+					'before' => array( $link_ad ),
+					'more'   => array( $link_ad ),
+					'after'  => array( $link_ad ),
+				),
+			),
+			array(
+				'test_condition_name' => '全ての入力欄が空 => 空のまま（境界値）',
+				'input'               => array(
+					'before' => array( '', '' ),
+					'more'   => array( '', '' ),
+					'after'  => array( '', '' ),
+				),
+				'expected'            => array(
+					'before' => array( '' ),
+					'more'   => array( '' ),
+					'after'  => array( '' ),
+				),
+			),
+		);
+
+		try {
+			foreach ( $test_cases as $case ) {
+				delete_option( 'vkExUnit_Ads' );
+
+				// 管理画面から送信された $_POST と同じく、スラッシュを付けて保存する。
+				// Save with slashes added, the same as the $_POST submitted from the admin screen.
+				veu_main_sanitaize_and_update( wp_slash( array( 'vkExUnit_Ads' => $case['input'] ) ) );
+
+				// 表示 → 送り直しを 2 回繰り返し、入力欄の値と保存値が変わらないことを確かめる。
+				// Repeat render -> resubmit twice and check that neither the field values nor the saved value change.
+				for ( $round = 1; $round <= 2; $round++ ) {
+					ob_start();
+					vExUnit_Ads::instance()->render_configPage();
+					$shown = $this->get_ad_textarea_values( ob_get_clean() );
+
+					foreach ( array( 'before', 'more', 'after' ) as $area ) {
+						$expected_shown = array(
+							$case['expected'][ $area ][0],
+							isset( $case['expected'][ $area ][1] ) ? $case['expected'][ $area ][1] : '',
+						);
+						$this->assertSame( $expected_shown, $shown[ $area ], $case['test_condition_name'] . ' / ' . $area . ' / ' . $round . ' 回目の表示' );
+					}
+
+					veu_main_sanitaize_and_update( wp_slash( array( 'vkExUnit_Ads' => $shown ) ) );
+					$saved = get_option( 'vkExUnit_Ads' );
+					foreach ( array( 'before', 'more', 'after' ) as $area ) {
+						$this->assertSame( $case['expected'][ $area ], $saved[ $area ], $case['test_condition_name'] . ' / ' . $area . ' / ' . $round . ' 回目の再保存' );
+					}
+				}
+			}
+		} finally {
+			// 保存値と保存対象の一覧を元に戻す。
+			// Restore the saved value and the list of save targets.
+			delete_option( 'vkExUnit_Ads' );
+			$vkExUnit_options = $backup_vkexunit_options;
+		}
+	}
+
+	/**
+	 * 設定画面の HTML から、広告の入力欄（textarea）の値をブラウザと同じ読み方で取り出す。
+	 * Read the values of the ad fields (textarea) from the settings page HTML the way a browser does.
+	 *
+	 * HTML の仕様どおり、中身は最初の </textarea> までで、開始タグ直後の改行 1 つは捨て、文字参照は文字に戻す。
+	 * Per the HTML spec, the content ends at the first </textarea>, one newline right after the start tag is dropped, and character references are decoded.
+	 *
+	 * @param string $html 設定画面の HTML / The settings page HTML.
+	 * @return array 'before' / 'more' / 'after' ごとの入力欄の値の配列 / Field values keyed by 'before' / 'more' / 'after'.
+	 */
+	private function get_ad_textarea_values( $html ) {
+		$values = array(
+			'before' => array(),
+			'more'   => array(),
+			'after'  => array(),
+		);
+		preg_match_all( '/<textarea[^>]*\bname="vkExUnit_Ads\[(before|more|after)\]\[\]"[^>]*>(.*?)<\/textarea[\s\/>]/is', $html, $matches, PREG_SET_ORDER );
+		foreach ( $matches as $match ) {
+			$value                 = preg_replace( '/^\r?\n/', '', $match[2] );
+			$values[ $match[1] ][] = html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		}
+		return $values;
+	}
+
 	function test_vExUnit_Ads_get_option() {
 
 		$tests = array(
