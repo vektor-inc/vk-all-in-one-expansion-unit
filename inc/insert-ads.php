@@ -154,6 +154,8 @@ class vExUnit_Ads {
 	public function sanitize_config( $input ) {
 		// before / more / after の各フィールドが未送信の場合に Undefined array key 警告と stripslashes(null) の非推奨警告を防ぐため isset で判定する。
 		// Guard the before / more / after fields with isset to avoid an "Undefined array key" warning and the deprecated stripslashes(null) call when a field is not submitted.
+		// メイン設定画面の保存（veu_main_sanitaize_and_update()）は options.php を通らず、WordPress がスラッシュを付けた $_POST をそのまま渡すため、広告コードはここで stripslashes() する。外すと保存のたびに引用符と \ の前に \ が増える。
+		// The Main Setting page save (veu_main_sanitaize_and_update()) bypasses options.php and passes the slashed $_POST as-is, so the ad code is unslashed here. Without it, a \ is added before every quote and \ on each save.
 		$option                               = $input;
 		$option['google-ads-active']          = ( isset( $input['google-ads-active'] ) ) ? esc_attr( $input['google-ads-active'] ) : '';
 		$option['google-ads-overlays-bottom'] = ( isset( $input['google-ads-overlays-bottom'] ) ) ? esc_attr( $input['google-ads-overlays-bottom'] ) : '';
