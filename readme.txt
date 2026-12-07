@@ -90,6 +90,8 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
+[ Security Fix ] Changed the share count display to be output as plain text.
+
 = 9.126.0 =
 [ New Feature ] Added a "Disable Random Redirect" option, shown only on WordPress 7.2 or later, to stop the /random/ redirect to a random post.
 [ Bug Fix ][ Structured Data ] Fixed "&" and quotation marks in the site name, post title and author name being output as codes such as "&amp;" in the Article and WebSite structured data (JSON-LD). They are now output as the original characters.

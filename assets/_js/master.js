@@ -33,7 +33,7 @@
 					}
 					Array.prototype.forEach.call(
 						elements,
-						(elm) => elm.innerHTML = body.count
+						(elm) => elm.textContent = body.count
 					)
 
 				})
@@ -56,7 +56,7 @@
 						}
 						Array.prototype.forEach.call(
 							fb_elements,
-							(elm) => elm.innerHTML = body.count
+							(elm) => elm.textContent = body.count
 						)
 					})
 				}
