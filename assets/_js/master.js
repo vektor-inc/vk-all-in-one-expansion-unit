@@ -7,7 +7,15 @@
 			return
 		}
 		let elements = document.getElementsByClassName('veu_count_sns_hb')
-		if (elements.length == 0) {
+		let fb_elements = document.getElementsByClassName('veu_count_sns_fb');
+
+		// はてなと Facebook は、それぞれの件数欄の有無（Facebook は件数取得の設定も）で別々に判定する
+		// （はてなのボタンを非表示にすると Facebook の件数も取得されなかった不具合への対応）
+		// Hatena and Facebook are checked separately by their own count elements ( and, for Facebook, its count setting )
+		// ( fixes Facebook counts not being fetched when the Hatena button is hidden ).
+		const should_fetch_hatena = elements.length > 0
+		const should_fetch_facebook = vkExOpt.facebook_count_enable && fb_elements.length > 0
+		if (!should_fetch_hatena && !should_fetch_facebook) {
 			return
 		}
 		let param = (vkExOpt.entry_from_post)? {
@@ -22,29 +30,29 @@
 		let location_href_replaceslashes = location.href.replace(/\//g, '-#-');
 
 		// hatena
-		fetch(
-			(vkExOpt.entry_from_post)? vkExOpt.hatena_entry : vkExOpt.hatena_entry + encodeURIComponent(location_href_replaceslashes),
-			param
-		).then((r)=>{
-			if (r.ok) {
-				r.json().then((body)=>{
-					if (body.count === undefined) {
-						return
-					}
-					Array.prototype.forEach.call(
-						elements,
-						(elm) => elm.textContent = body.count
-					)
+		if (should_fetch_hatena) {
+			fetch(
+				(vkExOpt.entry_from_post)? vkExOpt.hatena_entry : vkExOpt.hatena_entry + encodeURIComponent(location_href_replaceslashes),
+				param
+			).then((r)=>{
+				if (r.ok) {
+					r.json().then((body)=>{
+						if (body.count === undefined) {
+							return
+						}
+						Array.prototype.forEach.call(
+							elements,
+							(elm) => elm.textContent = body.count
+						)
 
-				})
-			}
-		})
-		.catch((x)=>{})
+					})
+				}
+			})
+			.catch((x)=>{})
+		}
 
 		// facebook
-		let fb_elements = document.getElementsByClassName('veu_count_sns_fb');
-
-		if(vkExOpt.facebook_count_enable) {
+		if (should_fetch_facebook) {
 			fetch(
 				(vkExOpt.entry_from_post)? vkExOpt.facebook_entry : vkExOpt.facebook_entry + encodeURIComponent(location_href_replaceslashes),
 				param

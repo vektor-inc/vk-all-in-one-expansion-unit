@@ -90,6 +90,8 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
+[ Bug Fix ][ SNS Share Button ] Fixed the Facebook share count not being fetched or displayed when the Hatena Bookmark button was hidden.
+
 = 9.126.1 =
 [ Security Fix ] Changed the share count display to be output as plain text.
 
