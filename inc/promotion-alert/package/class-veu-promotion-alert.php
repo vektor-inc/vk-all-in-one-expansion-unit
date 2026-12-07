@@ -299,7 +299,11 @@ class VEU_Promotion_Alert {
 				<tr>
 					<th><?php _e( 'Custom Disclosure Content', 'vk-all-in-one-expansion-unit' ); ?></th>
 					<td>
-						<textarea name="vkExUnit_PA[alert-content]" style="width:100%;" rows="10"><?php echo $options['alert-content']; ?></textarea>
+						<?php
+						// 保存時に wp_kses() を通るため、esc_textarea() で出力しないと &lt; などがブラウザで < に戻り、保存し直すたびにタグとして除去される。
+						// The save runs wp_kses(), so without esc_textarea() the browser turns &lt; and the like back into <, which is removed as a tag on each save.
+						?>
+						<textarea name="vkExUnit_PA[alert-content]" style="width:100%;" rows="10"><?php echo esc_textarea( $options['alert-content'] ); ?></textarea>
 						<ul>
 							<li><?php _e( 'If there is any input in "Custom Disclosure Content", "Disclosure Text" will not be displayed and will be overwritten by the content entered in "Custom Disclosure Content".', 'vk-all-in-one-expansion-unit' ); ?></li>
 							<li><?php _e( 'You can insert HTML tags here. This is designed to be used by pasting content created in the Block Editor.', 'vk-all-in-one-expansion-unit' ); ?></li>

@@ -522,7 +522,11 @@ if ( ! class_exists( 'Vk_Call_To_Action' ) ) {
 <tr><th><label for="vkExUnit_cta_text"><?php _e( 'Text message', 'vk-all-in-one-expansion-unit' ); ?>
 </th>
 <td>
-<textarea name="vkExUnit_cta_text" id="vkExUnit_cta_text" rows="10em" cols="50em"><?php echo wp_kses_post( get_post_meta( get_the_id(), 'vkExUnit_cta_text', true ) ); ?></textarea>
+			<?php
+			// 保存値は保存時に wp_kses_post() 済み。wp_kses_post() で出力すると &lt; などがブラウザで < に戻り、保存し直すたびにタグとして除去されるため、esc_textarea() で出力する。
+			// The saved value is already run through wp_kses_post() on save. Outputting it with wp_kses_post() lets the browser turn &lt; and the like back into <, which is removed as a tag on each save, so use esc_textarea().
+			?>
+<textarea name="vkExUnit_cta_text" id="vkExUnit_cta_text" rows="10em" cols="50em"><?php echo esc_textarea( get_post_meta( get_the_id(), 'vkExUnit_cta_text', true ) ); ?></textarea>
 </td></tr>
 </table>
 <a href="<?php echo esc_url( admin_url( 'admin.php?page=vkExUnit_main_setting#vkExUnit_cta_settings' ) ); ?>" class="button button-default" target="_blank"><?php _e( 'CTA setting', 'vk-all-in-one-expansion-unit' ); ?></a>
