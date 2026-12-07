@@ -90,6 +90,7 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
+[ Bug Fix ][ SNS Share Button ] Fixed the Facebook share count not being fetched or displayed when the Hatena Bookmark button was hidden.
 [ Bug Fix ][ Insert Ads ] Fixed ad code containing "&amp;", "&lt;" or "</textarea>" being changed each time the settings were saved again (e.g. "&amp;" turned into "&"), because the ad code fields displayed the code without escaping.
 
 = 9.126.1 =
