@@ -6,6 +6,7 @@
  */
 
 require_once __DIR__ . '/helpers/trait-veu-html-assertions.php';
+require_once __DIR__ . '/helpers/trait-veu-textarea-values.php';
 
 /**
  * CTA Test.
@@ -13,6 +14,7 @@ require_once __DIR__ . '/helpers/trait-veu-html-assertions.php';
 class CTATest extends WP_UnitTestCase {
 
 	use VEU_Test_Html_Assertions;
+	use VEU_Test_Textarea_Values;
 
 	/**
 	 * Reset globals after each test.
@@ -288,6 +290,98 @@ class CTATest extends WP_UnitTestCase {
 				get_post_meta( $post_id, $case['field'], true ),
 				$case['name']
 			);
+		}
+	}
+
+	/**
+	 * CTA の編集画面の「テキストメッセージ」の入力欄に保存値がそのまま表示され、表示された値を保存し直しても変わらないか。
+	 * Check that the "Text message" field on the CTA edit screen shows the saved value as-is, and that saving the shown value again does not change it.
+	 *
+	 * メタボックスの HTML を出力し、ブラウザと同じ読み方で入力欄の値を取り出して、save_custom_field() へ送り直す。
+	 * 保存時に wp_kses_post() を通るため、表示で &lt; が < に戻ると、保存し直したときにタグとして除去される。
+	 * Render the meta box HTML, read the field value the way a browser does, and send it back to save_custom_field().
+	 * The save runs wp_kses_post(), so if the display turns &lt; back into <, saving again removes it as a tag.
+	 */
+	public function test_render_meta_box_cta() {
+		// save_custom_field() は edit_post 権限を要求するため、管理者としてログインする.
+		// save_custom_field() requires edit_post capability, so log in as an administrator.
+		$this->login_as_administrator();
+
+		// &lt; &gt; &amp; で、記号を文字として表示するメッセージ。
+		// A message that shows symbols as text with &lt; &gt; &amp;.
+		$entity_text = '<p>&lt;PR&gt; 資料請求 &amp; 無料相談はこちら</p>';
+		// </textarea> を含むフォームを書いたメッセージ。
+		// A message with a form that contains </textarea>.
+		$textarea_text = '<p>ご相談内容</p><textarea name="message"></textarea><p>送信後に担当者からご連絡します</p>';
+		// 文字参照を含まない、通常のタグと文字のメッセージ。
+		// An ordinary message with tags and text but no character references.
+		$normal_text = '<p>資料請求は<strong>こちら</strong>から</p>';
+
+		$test_cases = array(
+			array(
+				'test_condition_name' => '&lt; &gt; &amp; を含むメッセージを保存 => 表示も再保存も入力どおり（正常系）',
+				'input'               => $entity_text,
+				'expected'            => $entity_text,
+			),
+			array(
+				'test_condition_name' => '</textarea> を含むフォームのメッセージを保存 => 表示も再保存も入力どおり（正常系）',
+				'input'               => $textarea_text,
+				'expected'            => $textarea_text,
+			),
+			array(
+				'test_condition_name' => '文字参照を含まない通常のタグと文字のメッセージを保存 => 表示も再保存も入力どおり（正常系）',
+				'input'               => $normal_text,
+				'expected'            => $normal_text,
+			),
+			array(
+				'test_condition_name' => 'メッセージが空 => 空のまま（境界値）',
+				'input'               => '',
+				'expected'            => '',
+			),
+		);
+
+		// get_the_id() で編集中の CTA を指すために書き換えるグローバルの投稿を退避し、テストの最後に戻す。
+		// Back up the global post, which is switched so get_the_id() points to the CTA being edited, and restore it at the end of the test.
+		$backup_post = isset( $GLOBALS['post'] ) ? $GLOBALS['post'] : null;
+
+		try {
+			foreach ( $test_cases as $case ) {
+				$post_id = self::factory()->post->create(
+					array(
+						'post_type'    => Vk_Call_To_Action::POST_TYPE,
+						'post_status'  => 'publish',
+						'post_title'   => 'CTA Text Message Test',
+						'post_content' => 'content',
+					)
+				);
+
+				// 編集画面から送信された $_POST と同じく、スラッシュを付けて保存する。
+				// Save with slashes added, the same as the $_POST submitted from the edit screen.
+				$_POST = array(
+					'_nonce_vkExUnit_custom_cta' => $this->create_cta_nonce(),
+					'_vkExUnit_cta_switch'       => 'cta_content',
+					'vkExUnit_cta_text'          => wp_slash( $case['input'] ),
+				);
+				Vk_Call_To_Action::save_custom_field( $post_id );
+
+				// 表示 → 送り直しを 2 回繰り返し、入力欄の値と保存値が変わらない事を確かめる。
+				// Repeat render -> resubmit twice and check that neither the field value nor the saved value changes.
+				for ( $round = 1; $round <= 2; $round++ ) {
+					$GLOBALS['post'] = get_post( $post_id );
+					ob_start();
+					Vk_Call_To_Action::render_meta_box_cta();
+					$shown = $this->get_textarea_values( ob_get_clean(), 'vkExUnit_cta_text' );
+					$this->assertSame( array( $case['expected'] ), $shown, $case['test_condition_name'] . ' / ' . $round . ' 回目の表示' );
+
+					$_POST['vkExUnit_cta_text'] = wp_slash( isset( $shown[0] ) ? $shown[0] : '' );
+					Vk_Call_To_Action::save_custom_field( $post_id );
+					$this->assertSame( $case['expected'], get_post_meta( $post_id, 'vkExUnit_cta_text', true ), $case['test_condition_name'] . ' / ' . $round . ' 回目の再保存' );
+				}
+			}
+		} finally {
+			// グローバルの投稿を元に戻す。
+			// Restore the global post.
+			$GLOBALS['post'] = $backup_post;
 		}
 	}
 

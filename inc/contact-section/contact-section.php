@@ -142,6 +142,8 @@ class VkExUnit_Contact {
 
 	public function options_page() {
 		$options = self::get_option();
+		// 入力欄（textarea）は esc_textarea() で出力する。保存時に wp_kses_post() を通るため、esc_attr() やエスケープなしでは &lt; などがブラウザで < に戻り、保存し直すたびにタグとして除去される。
+		// Output the textarea fields with esc_textarea(). The save runs wp_kses_post(), so with esc_attr() or no escaping the browser turns &lt; and the like back into <, which is removed as a tag on each save.
 		?>
 	<h3><?php _e( 'Contact Information', 'vk-all-in-one-expansion-unit' ); ?></h3>
 	<div id="meta_description" class="sectionBox">
@@ -174,7 +176,7 @@ class VkExUnit_Contact {
 	<tr>
 	<th scope="row"><label for="contact_time"><?php _e( 'Office hours', 'vk-all-in-one-expansion-unit' ); ?></label></th>
 	<td>
-	<textarea cols="20" rows="2" name="vkExUnit_contact[contact_time]" id="contact_time" value="" style="width:50%;" /><?php echo esc_attr( $options['contact_time'] ); ?></textarea><br />
+	<textarea cols="20" rows="2" name="vkExUnit_contact[contact_time]" id="contact_time" value="" style="width:50%;" /><?php echo esc_textarea( $options['contact_time'] ); ?></textarea><br />
 	<span><?php _e( 'ex) ', 'vk-all-in-one-expansion-unit' ); ?><?php _e( 'Office hours', 'vk-all-in-one-expansion-unit' ); ?> 9:00 - 18:00 [ <?php _e( 'Weekdays except holidays', 'vk-all-in-one-expansion-unit' ); ?> ]</span>
 	</td>
 	</tr>
@@ -198,7 +200,7 @@ class VkExUnit_Contact {
 	<tr>
 	<th scope="row"><label for="sub_sitename"><?php _e( 'Contact button Text', 'vk-all-in-one-expansion-unit' ); ?></label></th>
 	<td>
-	<textarea cols="20" rows="2" name="vkExUnit_contact[button_text]" id="sub_sitename" value="" style="width:50%;" /><?php echo esc_attr( $options['button_text'] ); ?></textarea><br />
+	<textarea cols="20" rows="2" name="vkExUnit_contact[button_text]" id="sub_sitename" value="" style="width:50%;" /><?php echo esc_textarea( $options['button_text'] ); ?></textarea><br />
 	<span><?php _e( 'ex) ', 'vk-all-in-one-expansion-unit' ); ?><?php _e( 'Contact Us from email.', 'vk-all-in-one-expansion-unit' ); ?></span>
 	</td>
 	</tr>
@@ -206,7 +208,7 @@ class VkExUnit_Contact {
 	<tr>
 	<th scope="row"><label for="button_text_small"><?php _e( 'Contact button text( sub )', 'vk-all-in-one-expansion-unit' ); ?></label></th>
 	<td>
-	<textarea cols="20" rows="2" name="vkExUnit_contact[button_text_small]" id="button_text_small" value="" style="width:50%;" /><?php echo $options['button_text_small']; ?></textarea><br />
+	<textarea cols="20" rows="2" name="vkExUnit_contact[button_text_small]" id="button_text_small" value="" style="width:50%;" /><?php echo esc_textarea( $options['button_text_small'] ); ?></textarea><br />
 	<span><?php _e( 'ex) ', 'vk-all-in-one-expansion-unit' ); ?>
 		<?php _e( 'Email contact form', 'vk-all-in-one-expansion-unit' ); ?>
 	</span>
@@ -248,7 +250,7 @@ class VkExUnit_Contact {
 </tr>
 <tr>
 <th><?php _e( 'Display HTML message instead of the standard', 'vk-all-in-one-expansion-unit' ); ?></th>
-<td><textarea cols="20" rows="5" name="vkExUnit_contact[contact_html]" id="contact_html" value="" style="width:100%;"><?php echo $options['contact_html']; ?></textarea>
+<td><textarea cols="20" rows="5" name="vkExUnit_contact[contact_html]" id="contact_html" value="" style="width:100%;"><?php echo esc_textarea( $options['contact_html'] ); ?></textarea>
 <p><?php _e( 'HTML takes precedence over image', 'vk-all-in-one-expansion-unit' ); ?></p>
 </td>
 </tr>

@@ -154,6 +154,8 @@ class vExUnit_Ads {
 	public function sanitize_config( $input ) {
 		// before / more / after の各フィールドが未送信の場合に Undefined array key 警告と stripslashes(null) の非推奨警告を防ぐため isset で判定する。
 		// Guard the before / more / after fields with isset to avoid an "Undefined array key" warning and the deprecated stripslashes(null) call when a field is not submitted.
+		// メイン設定画面の保存（veu_main_sanitaize_and_update()）は options.php を通らず、WordPress がスラッシュを付けた $_POST をそのまま渡すため、広告コードはここで stripslashes() する。外すと保存のたびに引用符と \ の前に \ が増える。
+		// The Main Setting page save (veu_main_sanitaize_and_update()) bypasses options.php and passes the slashed $_POST as-is, so the ad code is unslashed here. Without it, a \ is added before every quote and \ on each save.
 		$option                               = $input;
 		$option['google-ads-active']          = ( isset( $input['google-ads-active'] ) ) ? esc_attr( $input['google-ads-active'] ) : '';
 		$option['google-ads-overlays-bottom'] = ( isset( $input['google-ads-overlays-bottom'] ) ) ? esc_attr( $input['google-ads-overlays-bottom'] ) : '';
@@ -269,28 +271,32 @@ class vExUnit_Ads {
 <tr><th><?php _e( 'Insert ads to post.', 'vk-all-in-one-expansion-unit' ); ?>
 </th><td style="max-width:80em;">
 		<?php _e( 'Insert ads to before content and more tag and after content.', 'vk-all-in-one-expansion-unit' ); ?><br/><?php _e( 'If you want to separate ads area, you fill two fields.', 'vk-all-in-one-expansion-unit' ); ?>
+		<?php
+		// 広告コードの &amp; や </textarea> などが、保存し直すたびに変わったりフォームを壊したりしないよう、入力欄にはエスケープして出力する。
+		// Escape the ad code in the fields so that &amp;, </textarea> and the like neither change on each save nor break the form.
+		?>
 <dl>
 	<dt><label for="ad_content_before"><?php _e( 'insert the ad [ before content ]', 'vk-all-in-one-expansion-unit' ); ?></label></dt>
 	<dd>
-	<textarea rows="5" name="vkExUnit_Ads[before][]" id="ad_content_before" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['before'][0] ) && $option['before'][0] ) ? $option['before'][0] : ''; ?></textarea>
+	<textarea rows="5" name="vkExUnit_Ads[before][]" id="ad_content_before" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['before'][0] ) && $option['before'][0] ) ? esc_textarea( $option['before'][0] ) : ''; ?></textarea>
 	<br/>
-	<textarea rows="5" name="vkExUnit_Ads[before][]" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['before'][1] ) && $option['before'][1] ) ? $option['before'][1] : ''; ?></textarea>
+	<textarea rows="5" name="vkExUnit_Ads[before][]" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['before'][1] ) && $option['before'][1] ) ? esc_textarea( $option['before'][1] ) : ''; ?></textarea>
 	</dd>
 </dl>
 <dl>
 	<dt><label for="ad_content_moretag"><?php _e( 'insert the ad [ more tag ]', 'vk-all-in-one-expansion-unit' ); ?></label></dt>
 	<dd>
-	<textarea rows="5" name="vkExUnit_Ads[more][]" id="ad_content_moretag" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['more'][0] ) && $option['more'][0] ) ? $option['more'][0] : ''; ?></textarea>
+	<textarea rows="5" name="vkExUnit_Ads[more][]" id="ad_content_moretag" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['more'][0] ) && $option['more'][0] ) ? esc_textarea( $option['more'][0] ) : ''; ?></textarea>
 	<br/>
-	<textarea rows="5" name="vkExUnit_Ads[more][]" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['more'][1] ) && $option['more'][1] ) ? $option['more'][1] : ''; ?></textarea>
+	<textarea rows="5" name="vkExUnit_Ads[more][]" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['more'][1] ) && $option['more'][1] ) ? esc_textarea( $option['more'][1] ) : ''; ?></textarea>
 	</dd>
 </dl>
 <dl>
 	<dt><label for="ad_content_after"><?php _e( 'insert the ad [ after content ]', 'vk-all-in-one-expansion-unit' ); ?></label></dt>
 	<dd>
-	<textarea rows="5" name="vkExUnit_Ads[after][]" id="ad_content_after" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['after'][0] ) && $option['after'][0] ) ? $option['after'][0] : ''; ?></textarea>
+	<textarea rows="5" name="vkExUnit_Ads[after][]" id="ad_content_after" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['after'][0] ) && $option['after'][0] ) ? esc_textarea( $option['after'][0] ) : ''; ?></textarea>
 	<br/>
-	<textarea rows="5" name="vkExUnit_Ads[after][]" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['after'][1] ) && $option['after'][1] ) ? $option['after'][1] : ''; ?></textarea>
+	<textarea rows="5" name="vkExUnit_Ads[after][]" value="" style="width:100%;max-width:50em;" /><?php echo ( isset( $option['after'][1] ) && $option['after'][1] ) ? esc_textarea( $option['after'][1] ) : ''; ?></textarea>
 	</dd>
 </dl>
 </td></tr>

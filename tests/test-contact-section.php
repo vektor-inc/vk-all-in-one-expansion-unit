@@ -6,6 +6,7 @@
  */
 
 require_once __DIR__ . '/helpers/trait-veu-html-assertions.php';
+require_once __DIR__ . '/helpers/trait-veu-textarea-values.php';
 
 /**
  * お問い合わせセクション（VkExUnit_Contact）の描画テスト。
@@ -14,6 +15,7 @@ require_once __DIR__ . '/helpers/trait-veu-html-assertions.php';
 class ContactSectionTest extends WP_UnitTestCase {
 
 	use VEU_Test_Html_Assertions;
+	use VEU_Test_Textarea_Values;
 
 	/**
 	 * render_contact_section_html のテスト。
@@ -500,6 +502,134 @@ class ContactSectionTest extends WP_UnitTestCase {
 			$actual = $contact->option_sanitaize( $option );
 
 			$this->assertSame( $case['expected'], $actual['contact_image_alt'], $case['test_condition_name'] );
+		}
+	}
+
+	/**
+	 * お問い合わせ情報の設定画面の入力欄（textarea）に保存値がそのまま表示され、表示された値を保存し直しても変わらない事のテスト。
+	 * Test that the textarea fields on the Contact Information settings show the saved values as-is, and that saving the shown values again does not change them.
+	 *
+	 * 設定画面の HTML を出力し、ブラウザと同じ読み方で入力欄の値を取り出して、メイン設定画面の保存処理へ送り直す。
+	 * 保存時に wp_kses_post() を通るため、表示で &lt; が < に戻ると、保存し直したときにタグとして除去される。
+	 * Render the settings HTML, read the field values the way a browser does, and send them back to the Main Setting save.
+	 * The save runs wp_kses_post(), so if the display turns &lt; back into <, saving again removes it as a tag.
+	 *
+	 * @return void
+	 */
+	public function test_options_page() {
+		global $vkExUnit_options;
+
+		// submit_button() は管理画面でのみ読み込まれるため、テストでは手動で読み込む。
+		// submit_button() is only loaded on admin screens, so load it manually in the test.
+		require_once ABSPATH . 'wp-admin/includes/template.php';
+
+		// 保存対象の一覧（グローバル変数）を退避し、お問い合わせ情報だけを登録する（テストの最後に戻す）。
+		// Back up the list of save targets (a global) and register only the contact information (restored at the end of the test).
+		$backup_vkexunit_options = $vkExUnit_options;
+		$vkExUnit_options        = array();
+		$contact                 = VkExUnit_Contact::instance();
+		$contact->options_init();
+
+		// 保存処理は全項目を受け取る前提のため、入力欄（textarea）以外の項目は固定値で送る。
+		// The save expects every field, so the fields other than the textarea fields are sent with fixed values.
+		$base_option = array(
+			'contact_txt'       => 'お気軽にお問い合わせください',
+			'tel_number'        => '000-000-0000',
+			'tel_icon'          => '<i class="fa-solid fa-phone"></i>',
+			'contact_link'      => 'https://example.com/contact/',
+			'short_text'        => 'Contact us',
+			'contact_image'     => '',
+			'contact_image_alt' => '',
+		);
+
+		// &lt; &gt; &amp; で、記号を文字として表示する入力。
+		// Input that shows symbols as text with &lt; &gt; &amp;.
+		$entity_values = array(
+			'contact_time'      => '受付時間 9:00 - 18:00 &lt;土日祝を除く&gt;',
+			'button_text'       => '&lt;PR&gt; メールでお問い合わせ',
+			'button_text_small' => 'ご相談 &amp; お見積もり &lt;無料&gt;',
+			'contact_html'      => '<p class="contact-note">&lt;PR&gt; 電話 &amp; メールで受付</p>',
+		);
+		// HTML のメッセージに </textarea> を含むフォームを書いた入力。
+		// Input with a form that contains </textarea> in the HTML message.
+		$textarea_values = array(
+			'contact_time'      => '受付時間 9:00 - 18:00',
+			'button_text'       => 'メールでお問い合わせ',
+			'button_text_small' => '24時間受付',
+			'contact_html'      => '<p>ご相談内容</p><textarea name="message"></textarea><p>送信後に担当者からご連絡します</p>',
+		);
+		// 文字参照を含まない、通常の文字とタグの入力。
+		// Ordinary text and tags without character references.
+		$normal_values = array(
+			'contact_time'      => '受付時間 9:00 - 18:00',
+			'button_text'       => 'メールで<strong>お問い合わせ</strong>',
+			'button_text_small' => '<span>お見積もり無料</span>',
+			'contact_html'      => '<p>お電話でのお問い合わせは <a href="tel:000-000-0000">000-000-0000</a> まで</p>',
+		);
+		$empty_values  = array(
+			'contact_time'      => '',
+			'button_text'       => '',
+			'button_text_small' => '',
+			'contact_html'      => '',
+		);
+
+		$test_cases = array(
+			array(
+				'test_condition_name' => '4 つの入力欄に &lt; &gt; &amp; を含む文字を保存 => 表示も再保存も入力どおり（正常系）',
+				'input'               => $entity_values,
+				'expected'            => $entity_values,
+			),
+			array(
+				'test_condition_name' => 'HTML のメッセージに </textarea> を含むフォームを保存 => 表示も再保存も入力どおり（正常系）',
+				'input'               => $textarea_values,
+				'expected'            => $textarea_values,
+			),
+			array(
+				'test_condition_name' => '文字参照を含まない通常の文字とタグを保存 => 表示も再保存も入力どおり（正常系）',
+				'input'               => $normal_values,
+				'expected'            => $normal_values,
+			),
+			array(
+				'test_condition_name' => '全ての入力欄が空 => 空のまま（境界値）',
+				'input'               => $empty_values,
+				'expected'            => $empty_values,
+			),
+		);
+
+		try {
+			foreach ( $test_cases as $case ) {
+				delete_option( 'vkExUnit_contact' );
+
+				// 管理画面から送信された $_POST と同じく、スラッシュを付けて保存する。
+				// Save with slashes added, the same as the $_POST submitted from the admin screen.
+				veu_main_sanitaize_and_update( wp_slash( array( 'vkExUnit_contact' => array_merge( $base_option, $case['input'] ) ) ) );
+
+				// 表示 → 送り直しを 2 回繰り返し、入力欄の値と保存値が変わらない事を確かめる。
+				// Repeat render -> resubmit twice and check that neither the field values nor the saved values change.
+				for ( $round = 1; $round <= 2; $round++ ) {
+					ob_start();
+					$contact->options_page();
+					$html = ob_get_clean();
+
+					$resubmit = $base_option;
+					foreach ( array_keys( $case['expected'] ) as $field ) {
+						$shown = $this->get_textarea_values( $html, 'vkExUnit_contact[' . $field . ']' );
+						$this->assertSame( array( $case['expected'][ $field ] ), $shown, $case['test_condition_name'] . ' / ' . $field . ' / ' . $round . ' 回目の表示' );
+						$resubmit[ $field ] = isset( $shown[0] ) ? $shown[0] : '';
+					}
+
+					veu_main_sanitaize_and_update( wp_slash( array( 'vkExUnit_contact' => $resubmit ) ) );
+					$saved = get_option( 'vkExUnit_contact' );
+					foreach ( array_keys( $case['expected'] ) as $field ) {
+						$this->assertSame( $case['expected'][ $field ], $saved[ $field ], $case['test_condition_name'] . ' / ' . $field . ' / ' . $round . ' 回目の再保存' );
+					}
+				}
+			}
+		} finally {
+			// 保存値と保存対象の一覧を元に戻す。
+			// Restore the saved value and the list of save targets.
+			delete_option( 'vkExUnit_contact' );
+			$vkExUnit_options = $backup_vkexunit_options;
 		}
 	}
 
