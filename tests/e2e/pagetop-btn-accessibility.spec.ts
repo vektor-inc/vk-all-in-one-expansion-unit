@@ -389,6 +389,9 @@ test.describe( 'Page Top Button accessibility - has-image focus (#1381)', () => 
 		// スクロールして表示・操作可能にする。
 		await scrollDown( page );
 		await expect( btn ).toBeVisible();
+		// 表示のフェード（opacity 0.3s）の完了を待つ。完了前に Tab 操作や
+		// computed style の取得をすると、状態が遷移途中で不安定になるため。
+		await expect( btn ).toHaveCSS( 'opacity', '1' );
 
 		// キーボード操作で #page_top にフォーカス（:focus-visible 発火のため）。
 		await page.locator( 'body' ).click( { position: { x: 5, y: 5 } } );
