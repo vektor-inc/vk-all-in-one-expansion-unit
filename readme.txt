@@ -5,7 +5,7 @@ Tags: Google Analytics, Related Posts, sitemap, Facebook Page Plugin, OG tags
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 9.126.2
+Stable tag: 9.126.3
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -89,6 +89,9 @@ This plugin's share button icons (Facebook, X, Bluesky, Threads, Hatena Bookmark
 Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this plugin.
 
 == Changelog ==
+
+= 9.126.3 =
+[ Security Fix ] Harden the Share Button block output.
 
 = 9.126.2 =
 [ Bug Fix ][ SNS Share Button ] Fixed the Facebook share count not being fetched or displayed when the Hatena Bookmark button was hidden.

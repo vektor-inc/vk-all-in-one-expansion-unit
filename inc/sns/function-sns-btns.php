@@ -714,7 +714,11 @@ function veu_get_sns_btns( $attr = array() ) {
 		// Use a Font Awesome independent inline SVG ( veu_sns_icon_svg_copy() ) for the icon.
 		if ( ! empty( $options['useCopy'] ) ) {
 			$social_btns .= '<li class="sb_copy sb_icon">';
-			$social_btns .= '<button class="copy-button sb_icon_inner"' . $outer_css . 'data-clipboard-text="' . esc_attr( urldecode( $page_title ) ) . ' ' . esc_attr( urldecode( $link_url ) ) . '">';
+			// Keep clipboard text literal if WordPress processes the rendered block again.
+			$clipboard_text = esc_attr( urldecode( $page_title ) ) . ' ' . esc_attr( urldecode( $link_url ) );
+			$clipboard_text = str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), $clipboard_text );
+
+			$social_btns .= '<button class="copy-button sb_icon_inner"' . $outer_css . 'data-clipboard-text="' . $clipboard_text . '">';
 			// 隣に可視ラベル（.sns_txt "Copy"）があるためアイコンは装飾。読み上げから除外する。
 			// 他の SNS アイコンに揃え、aria-hidden は外側の span に統一する。
 			// The visible label ( .sns_txt "Copy" ) sits next to it, so the icon is decorative and hidden from screen readers.
