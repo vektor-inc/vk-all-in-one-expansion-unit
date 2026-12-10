@@ -5,7 +5,7 @@ Tags: Google Analytics, Related Posts, sitemap, Facebook Page Plugin, OG tags
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 9.126.1
+Stable tag: 9.126.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -90,6 +90,7 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
+= 9.126.2 =
 [ Bug Fix ][ SNS Share Button ] Fixed the Facebook share count not being fetched or displayed when the Hatena Bookmark button was hidden.
 [ Bug Fix ][ Insert Ads ] Fixed ad code containing "&amp;", "&lt;" or "</textarea>" being changed each time the settings were saved again (e.g. "&amp;" turned into "&"), because the ad code fields displayed the code without escaping.
 [ Bug Fix ][ Contact Information / Promotion Disclosure / CTA ] Fixed "&lt;", "&gt;" or "</textarea>" in multi-line input fields (e.g. office hours, custom disclosure content, CTA text message) being changed each time the settings were saved again (e.g. "&lt;PR&gt;" was removed as a tag), because the fields displayed the saved text without escaping.
