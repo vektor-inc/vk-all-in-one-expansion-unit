@@ -90,6 +90,8 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
+[ Security Fix ][ Insert Ads ] Harden the ad code settings.
+
 = 9.126.3 =
 [ Security Fix ] Harden the Share Button block output.
 

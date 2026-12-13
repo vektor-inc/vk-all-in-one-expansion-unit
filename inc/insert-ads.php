@@ -151,6 +151,13 @@ class vExUnit_Ads {
 		}
 	}
 
+	/**
+	 * Sanitize ad settings according to the current user's capabilities.
+	 * 現在のユーザーの権限に応じて広告設定を無害化する。
+	 *
+	 * @param array|null $input Submitted settings (送信された設定).
+	 * @return array Sanitized settings. 無害化した設定。
+	 */
 	public function sanitize_config( $input ) {
 		// before / more / after の各フィールドが未送信の場合に Undefined array key 警告と stripslashes(null) の非推奨警告を防ぐため isset で判定する。
 		// Guard the before / more / after fields with isset to avoid an "Undefined array key" warning and the deprecated stripslashes(null) call when a field is not submitted.
@@ -166,6 +173,14 @@ class vExUnit_Ads {
 		$option['more'][1]                    = isset( $input['more'][1] ) ? stripslashes( (string) $input['more'][1] ) : '';
 		$option['after'][0]                   = isset( $input['after'][0] ) ? stripslashes( (string) $input['after'][0] ) : '';
 		$option['after'][1]                   = isset( $input['after'][1] ) ? stripslashes( (string) $input['after'][1] ) : '';
+
+		// Filter all ad slots after unslashing when unrestricted HTML is not allowed.
+		// 無制限の HTML が許可されない場合、スラッシュ除去後に全広告欄を無害化する.
+		if ( ! current_user_can( 'unfiltered_html' ) ) {
+			foreach ( array( 'before', 'more', 'after' ) as $area ) {
+				$option[ $area ] = array_map( 'wp_kses_post', $option[ $area ] );
+			}
+		}
 
 		if ( isset( $input['post_types'] ) && is_array( $input['post_types'] ) ) {
 			foreach ( $input['post_types'] as $key => $value ) {

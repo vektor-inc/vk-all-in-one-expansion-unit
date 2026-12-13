@@ -19,6 +19,98 @@ class InsertAdsTest extends WP_UnitTestCase {
 	use VEU_Test_Textarea_Values;
 
 	/**
+	 * Original user ID. 元のユーザー ID。
+	 *
+	 * @var int
+	 */
+	private $original_user_id;
+
+	/**
+	 * Set up existing round-trip tests as an administrator.
+	 * 既存の往復テストを管理者として準備する。
+	 */
+	public function set_up() {
+		parent::set_up();
+		$this->original_user_id = get_current_user_id();
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+	}
+
+	/**
+	 * Restore the current user after each test.
+	 * 各テストの後に現在のユーザーを元に戻す。
+	 */
+	public function tear_down() {
+		wp_set_current_user( $this->original_user_id );
+		parent::tear_down();
+	}
+
+	/**
+	 * Check all six saved slots and shortcode output with and without unfiltered HTML.
+	 * 権限の有無ごとに全6欄の保存値とショートコード出力を確認する。
+	 */
+	public function test_sanitize_config_unfiltered_html() {
+		global $vkExUnit_options;
+
+		$backup_options = $vkExUnit_options;
+		$backup_user_id = get_current_user_id();
+		$ads            = vExUnit_Ads::instance();
+		$test_cases     = array(
+			array(
+				'role'            => 'author',
+				'unfiltered_html' => false,
+			),
+			array(
+				'role'            => 'administrator',
+				'unfiltered_html' => true,
+			),
+		);
+
+		// Isolate the main settings save targets to the ad settings.
+		// メイン設定画面の保存対象を広告設定だけに限定する.
+		$vkExUnit_options = array();
+		$ads->option_init();
+
+		try {
+			foreach ( $test_cases as $case ) {
+				wp_set_current_user( self::factory()->user->create( array( 'role' => $case['role'] ) ) );
+				$this->assertSame( $case['unfiltered_html'], current_user_can( 'unfiltered_html' ) );
+				$input    = array();
+				$expected = array();
+				foreach ( array( 'before', 'more', 'after' ) as $area ) {
+					foreach ( array( 0, 1 ) as $slot ) {
+						$label                      = $area . $slot;
+						$code                       = '<a href="https://example.com/" onclick="alert(1)">' . $label . ' /\\d+/</a><script src="https://example.com/ad.js"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- Stored ad code test fixture (保存する広告コードのテストデータ).
+						$input[ $area ][ $slot ]    = $code;
+						$expected[ $area ][ $slot ] = $case['unfiltered_html'] ? $code : '<a href="https://example.com/">' . $label . ' /\\d+/</a>';
+					}
+				}
+
+				// Exercise the callback directly and the main settings save path.
+				// コールバック単体とメイン設定画面の保存経路を検証する.
+				$sanitized = $ads->sanitize_config( wp_slash( $input ) );
+				veu_main_sanitaize_and_update( wp_slash( array( 'vkExUnit_Ads' => $input ) ) );
+				$saved = get_option( 'vkExUnit_Ads' );
+				foreach ( $expected as $area => $slots ) {
+					$this->assertSame( $slots, $sanitized[ $area ], $case['role'] . ' callback ' . $area );
+					$this->assertSame( $slots, $saved[ $area ], $case['role'] . ' saved ' . $area );
+					$output = do_shortcode( '[vkExUnit_ad area=' . $area . ']' );
+					foreach ( $slots as $code ) {
+						$this->assertStringContainsString( $code, $output );
+					}
+					if ( ! $case['unfiltered_html'] ) {
+						$this->assertStringNotContainsString( '<script', $output );
+						$this->assertStringNotContainsString( 'onclick', $output );
+					}
+				}
+			}
+		} finally {
+			$vkExUnit_options = $backup_options;
+			wp_set_current_user( $backup_user_id );
+			delete_option( 'vkExUnit_Ads' );
+		}
+	}
+
+	/**
 	 * vExUnit_Ads::sanitize_config() は before/more/after が未送信でも
 	 * Undefined array key / stripslashes(null) を出さず、既定値で保存する。
 	 */
