@@ -190,9 +190,13 @@ class WP_Widget_vkExUnit_profile extends WP_Widget {
 		<?php
 	}
 
-	/*
-		update
-	/*-------------------------------------------*/
+	/**
+	 * Save profile settings. / プロフィール設定を保存する。
+	 *
+	 * @param array $new_instance Submitted settings. / 送信された設定.
+	 * @param array $old_instance Stored settings. / 保存済みの設定.
+	 * @return array Validated settings. / 検証済みの設定.
+	 */
 	function update( $new_instance, $old_instance ) {
 		// Notes on $new_instance keys that may be missing on PHP 8.x (avoids undefined array key warnings):
 		// - mediaAlign_left: deprecated key with no form field, so it is never present and is intentionally not read here; its value is carried over from $old_instance.
@@ -217,12 +221,38 @@ class WP_Widget_vkExUnit_profile extends WP_Widget {
 		$instance['instagram']       = esc_url( $new_instance['instagram'] );
 		$instance['linkedin']        = esc_url( $new_instance['linkedin'] );
 		$instance['iconFont_bgType'] = $new_instance['iconFont_bgType'];
-		$instance['icon_color']      = esc_html( $new_instance['icon_color'] );
+		$instance['icon_color']      = self::validate_icon_color( $new_instance['icon_color'] );
 		return $instance;
 	}
+
+	/**
+	 * Accept supported CSS color forms. / 対応する CSS の色形式を検証する。
+	 *
+	 * @param string $color Icon color. / アイコンの色.
+	 * @return string Trimmed color or empty string. / 前後の空白を除いた色、または空文字.
+	 */
+	public static function validate_icon_color( $color ) {
+		if ( ! is_string( $color ) ) {
+			return '';
+		}
+
+		// Reject values that can add CSS declarations. / CSS 宣言を追加できる値を除外する.
+		$color = trim( $color );
+		if ( preg_match( '/\A(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgba?|hsla?)\([0-9%.,\s\/]+\)|[a-z]+)\z/i', $color ) ) {
+			return $color;
+		}
+		return '';
+	}
+
 	/*
 		SNSアイコンに出力するCSSを出力する関数
 	/*-------------------------------------------*/
+	/**
+	 * Build escaped icon attributes. / エスケープ済みのアイコン属性を組み立てる。
+	 *
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return string Escaped attributes. / エスケープ済みの属性.
+	 */
 	public static function outer_css( $instance ) {
 		// iconFont_bgType が定義されている場合
 		/*
@@ -239,7 +269,7 @@ class WP_Widget_vkExUnit_profile extends WP_Widget {
 		// icon_color が定義されている場合
 		// $icon_color : カスタマイザーで定義されている色
 		if ( isset( $instance['icon_color'] ) ) {
-			$icon_color = esc_html( $instance['icon_color'] );
+			$icon_color = esc_attr( self::validate_icon_color( $instance['icon_color'] ) );
 		} else {
 			$icon_color = '';
 			// $icon_color = '#fff';
@@ -275,6 +305,12 @@ class WP_Widget_vkExUnit_profile extends WP_Widget {
 	}
 
 
+	/**
+	 * Build escaped icon attributes. / エスケープ済みのアイコン属性を組み立てる。
+	 *
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return string Escaped attributes. / エスケープ済みの属性.
+	 */
 	public static function icon_css( $instance ) {
 		// iconFont_bgType が定義されている場合
 		if ( isset( $instance['iconFont_bgType'] ) ) {
@@ -285,7 +321,7 @@ class WP_Widget_vkExUnit_profile extends WP_Widget {
 
 		// icon_color が定義されている場合
 		if ( isset( $instance['icon_color'] ) ) {
-			$icon_color = esc_html( $instance['icon_color'] );
+			$icon_color = esc_attr( self::validate_icon_color( $instance['icon_color'] ) );
 		} else {
 			$icon_color = '';
 		}

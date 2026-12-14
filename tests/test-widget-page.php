@@ -11,6 +11,118 @@
 class WidgetPage extends WP_UnitTestCase {
 
 	/**
+	 * Test password protection and private page content in the widget.
+	 * ウィジェットのパスワード保護と非公開ページの本文表示を確認する。
+	 *
+	 * @return void
+	 */
+	public function test_display_page() {
+		$original_cookies = $_COOKIE;
+		$original_user    = get_current_user_id();
+		$original_pageid  = isset( $GLOBALS['widget_pageid'] ) ? $GLOBALS['widget_pageid'] : null;
+		$cookie_name      = 'wp-postpass_' . COOKIEHASH;
+		$widget           = new WP_Widget_vkExUnit_widget_page();
+		$cases            = array(
+			array(
+				'status'              => 'publish',
+				'password'            => '',
+				'cookie'              => '',
+				'protected'           => false,
+				'test_condition_name' => '公開ページは本文を表示する',
+			),
+			array(
+				'status'              => 'private',
+				'password'            => '',
+				'cookie'              => '',
+				'protected'           => false,
+				'test_condition_name' => '非公開ページも本文を表示する',
+			),
+			array(
+				'status'              => 'publish',
+				'password'            => 'secret',
+				'cookie'              => '',
+				'protected'           => true,
+				'test_condition_name' => '未認証では本文の代わりにフォームを表示する',
+			),
+			array(
+				'status'              => 'publish',
+				'password'            => 'secret',
+				'cookie'              => 'wrong',
+				'protected'           => true,
+				'test_condition_name' => '誤ったパスワードではフォームを表示する',
+			),
+			array(
+				'status'              => 'publish',
+				'password'            => 'secret',
+				'cookie'              => 'secret',
+				'protected'           => false,
+				'test_condition_name' => '認証済みでは本文を表示する',
+			),
+		);
+
+		// Use the same password cookie hash as WordPress.
+		// WordPress と同じパスワード Cookie のハッシュを作成する.
+		require_once ABSPATH . WPINC . '/class-phpass.php';
+		$hasher = new PasswordHash( 8, true );
+		wp_set_current_user( 0 );
+		try {
+			foreach ( $cases as $case ) {
+				unset( $_COOKIE[ $cookie_name ] );
+				if ( $case['cookie'] ) {
+					$_COOKIE[ $cookie_name ] = $hasher->HashPassword( $case['cookie'] );
+				}
+				$page_id = self::factory()->post->create(
+					array(
+						'post_type'     => 'page',
+						'post_status'   => $case['status'],
+						'post_password' => $case['password'],
+						'post_title'    => 'Widget page title',
+						'post_content'  => 'Widget protected content marker',
+					)
+				);
+
+				// Capture the complete widget, including its title and wrappers.
+				// タイトルと外枠を含めてウィジェットの出力を取得する.
+				ob_start();
+				try {
+					$widget->display_page(
+						array(
+							'before_widget' => '<section>',
+							'after_widget'  => '</section>',
+							'before_title'  => '<h2>',
+							'after_title'   => '</h2>',
+						),
+						array(
+							'page_id'   => $page_id,
+							'set_title' => 'title-page',
+						)
+					);
+				} finally {
+					$output = ob_get_clean();
+				}
+				$this->assertStringContainsString( '<h2>Widget page title</h2>', $output, $case['test_condition_name'] );
+				$this->assertStringStartsWith( '<section>', $output );
+				$this->assertStringEndsWith( '</section>', $output );
+				if ( $case['protected'] ) {
+					$this->assertStringContainsString( 'post-password-form', $output, $case['test_condition_name'] );
+					$this->assertStringNotContainsString( 'Widget protected content marker', $output, $case['test_condition_name'] );
+				} else {
+					$this->assertStringContainsString( 'Widget protected content marker', $output, $case['test_condition_name'] );
+					$this->assertStringNotContainsString( 'post-password-form', $output, $case['test_condition_name'] );
+				}
+			}
+		} finally {
+			$_COOKIE = $original_cookies;
+			wp_set_current_user( $original_user );
+			if ( null === $original_pageid ) {
+				unset( $GLOBALS['widget_pageid'] );
+			} else {
+				$GLOBALS['widget_pageid'] = $original_pageid;
+			}
+		}
+	}
+
+	/**
 	 * WP_Widget_vkExUnit_widget_page::widget_title() は set_title / page_id 欠落や
 	 * 存在しないページIDでも Undefined array key / read property on null を出さない。
 	 */

@@ -212,6 +212,13 @@ class WP_Widget_vkExUnit_PR_Blocks extends WP_Widget {
 	/*
 		Update
 	/*-------------------------------------------*/
+	/**
+	 * PR ブロックの設定を検証して保存用の値を返す.
+	 *
+	 * @param array $new_instance 入力された設定.
+	 * @param array $old_instance 保存済みの設定.
+	 * @return array 検証済みの設定.
+	 */
 	public function update( $new_instance, $old_instance ) {
 		$instance = $old_instance;
 
@@ -232,7 +239,7 @@ class WP_Widget_vkExUnit_PR_Blocks extends WP_Widget {
 			$instance[ 'media_image_' . $i ]      = esc_url( $new_instance[ 'media_image_' . $i ] ?? '' );
 			$instance[ 'media_alt_' . $i ]        = esc_html( stripslashes( $new_instance[ 'media_alt_' . $i ] ?? '' ) );
 			$instance[ 'iconFont_class_' . $i ]   = wp_kses_post( stripslashes( $new_instance[ 'iconFont_class_' . $i ] ?? '' ) );
-			$instance[ 'iconFont_bgColor_' . $i ] = esc_html( $new_instance[ 'iconFont_bgColor_' . $i ] ?? '' );
+			$instance[ 'iconFont_bgColor_' . $i ] = WP_Widget_vkExUnit_profile::validate_icon_color( $new_instance[ 'iconFont_bgColor_' . $i ] ?? '' );
 			$instance[ 'iconFont_bgType_' . $i ]  = $new_instance[ 'iconFont_bgType_' . $i ] ?? '';
 			$instance[ 'summary_' . $i ]          = wp_kses_post( stripslashes( $new_instance[ 'summary_' . $i ] ?? '' ) );
 			$instance[ 'linkurl_' . $i ]          = esc_url( $new_instance[ 'linkurl_' . $i ] ?? '' );
@@ -246,6 +253,13 @@ class WP_Widget_vkExUnit_PR_Blocks extends WP_Widget {
 	/*
 		widget
 	/*-------------------------------------------*/
+	/**
+	 * 保存済みの設定から PR ブロックを出力する.
+	 *
+	 * @param array $args ウィジェットの出力用引数.
+	 * @param array $instance 保存済みの設定.
+	 * @return void
+	 */
 	public function widget( $args, $instance ) {
 		$instance = self::default_options( $instance );
 		echo $args['before_widget'];
@@ -274,19 +288,21 @@ class WP_Widget_vkExUnit_PR_Blocks extends WP_Widget {
 					// iconFont_class_が空じゃない（ font-awesomeのアイコンが入力されている ）場合
 					! empty( $instance[ 'iconFont_class_' . $i ] )
 				) {
-					$styles = 'border:1px solid ' . esc_attr( $instance[ 'iconFont_bgColor_' . $i ] ) . ';';
+					// 保存済みの値も検証し、色以外の CSS 宣言を出力しない.
+					$icon_color = WP_Widget_vkExUnit_profile::validate_icon_color( $instance[ 'iconFont_bgColor_' . $i ] );
+					$styles     = 'border:1px solid ' . esc_attr( $icon_color ) . ';';
 
 					if (
 						! isset( $instance[ 'iconFont_bgType_' . $i ] ) ||
 						$instance[ 'iconFont_bgType_' . $i ] != 'no_paint'
 					) {
-						$styles .= 'background-color:' . esc_attr( $instance[ 'iconFont_bgColor_' . $i ] ) . ';';
+						$styles .= 'background-color:' . esc_attr( $icon_color ) . ';';
 					}
 
 					echo '<div class="prBlock_icon_outer" style="' . esc_attr( $styles ) . '">';
 
 					if ( isset( $instance[ 'iconFont_bgType_' . $i ] ) && $instance[ 'iconFont_bgType_' . $i ] == 'no_paint' ) {
-						$icon_styles = ' style="color:' . esc_attr( $instance[ 'iconFont_bgColor_' . $i ] ) . ';"';
+						$icon_styles = ' style="color:' . esc_attr( $icon_color ) . ';"';
 					} else {
 						$icon_styles = ' style="color:#fff;"';
 					}

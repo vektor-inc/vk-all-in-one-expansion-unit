@@ -38,8 +38,9 @@ class VK_Twitter_Widget extends WP_Widget {
 	/**
 	 * ウィジェットの内容を出力
 	 *
-	 * @param array $args
-	 * @param array $instance
+	 * @param array $args Display wrappers. / 表示用ラッパー.
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return void|string Empty string when no account is set. / アカウント未設定時は空文字.
 	 */
 	public function widget( $args, $instance ) {
 		// outputs the content of the widget
@@ -47,7 +48,7 @@ class VK_Twitter_Widget extends WP_Widget {
 		echo '<div class="vk-teitter-plugin">';
 		if ( isset( $instance['title'] ) && $instance['title'] ) {
 			echo $args['before_title'];
-			echo $instance['title'];
+			echo wp_kses_post( $instance['title'] );
 			echo $args['after_title'];
 		}
 		if ( isset( $instance['account'] ) && $instance['account'] ) {
@@ -62,7 +63,7 @@ class VK_Twitter_Widget extends WP_Widget {
 			$height = 400;
 		}
 		?>
-	<a class="twitter-timeline" href="<?php echo esc_url( $account ); ?>" data-height="<?php echo $height; ?>" data-theme="<?php echo wp_kses_post( $instance['bg_color'] ); ?>" data-link-color="<?php echo sanitize_hex_color( $instance['link_color'] ); ?>" data-chrome="noheader nofooter">
+	<a class="twitter-timeline" href="<?php echo esc_url( $account ); ?>" data-height="<?php echo esc_attr( $height ); ?>" data-theme="<?php echo esc_attr( $instance['bg_color'] ); ?>" data-link-color="<?php echo sanitize_hex_color( $instance['link_color'] ); ?>" data-chrome="noheader nofooter">
 	</a>
 		<?php
 		echo '</div>'; // .vk-twitter-plugin
@@ -153,15 +154,16 @@ class VK_Twitter_Widget extends WP_Widget {
 	/**
 	 * ウィジェットオプションの保存処理
 	 *
-	 * @param array $new_instance 新しいオプション
-	 * @param array $old_instance 以前のオプション
+	 * @param array $new_instance Submitted settings. / 新しいオプション.
+	 * @param array $old_instance Previous settings. / 以前のオプション.
+	 * @return array Sanitized settings. / サニタイズ済みの設定.
 	 */
 	public function update( $new_instance, $old_instance ) {
 		// ウィジェットオプションの保存処理
 		$instance            = $old_instance;
 		$instance['title']   = wp_kses_post( $new_instance['title'] );
 		$instance['account'] = wp_kses_post( $new_instance['account'] );
-		$instance['height']  = wp_kses_post( mb_convert_kana( $new_instance['height'], 'a' ) );
+		$instance['height']  = absint( mb_convert_kana( $new_instance['height'], 'a' ) );
 		// Guard against missing key and fall back to 'light' to avoid PHP 8.x "Undefined array key" warning.
 		$bg_color               = isset( $new_instance['bg_color'] ) ? $new_instance['bg_color'] : '';
 		$instance['bg_color']   = in_array( $bg_color, array_keys( self::time_line_color() ) ) ? $bg_color : 'light';

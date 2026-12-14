@@ -227,9 +227,14 @@ class WP_Widget_vkExUnit_widget_page extends WP_Widget {
 	}
 
 
-	/*
-		display_page
-	/*-------------------------------------------*/
+	/**
+	 * Display a page title and content in the widget.
+	 * 固定ページのタイトルと本文をウィジェットに表示する。
+	 *
+	 * @param array $args     ウィジェットの表示引数 / Widget display arguments.
+	 * @param array $instance ウィジェット設定 / Widget settings.
+	 * @return void
+	 */
 	function display_page( $args, $instance ) {
 		$pageid = $instance['page_id'];
 
@@ -247,11 +252,18 @@ class WP_Widget_vkExUnit_widget_page extends WP_Widget {
 
 		$widget_title = $this->widget_title( $instance );
 
-		echo PHP_EOL . '<div id="widget-page-' . $pageid . '" class="widget_pageContent entry-body">' . PHP_EOL;
+		echo PHP_EOL . '<div id="widget-page-' . absint( $pageid ) . '" class="widget_pageContent entry-body">' . PHP_EOL;
 		if ( $widget_title['display'] ) {
 			echo wp_kses_post( $args['before_title'] . $widget_title['title'] . $args['after_title'] ) . PHP_EOL;
 		}
-		echo apply_filters( 'the_content', $page->post_content );
+		// Show the standard password form without filtering protected content.
+		// パスワード認証前は本文をフィルターへ渡さず、標準フォームを表示する.
+		if ( post_password_required( $page ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- WordPress generates the form HTML / WordPress が生成するフォーム HTML.
+			echo get_the_password_form( $page );
+		} else {
+			echo apply_filters( 'the_content', $page->post_content );
+		}
 
 		$options = veu_get_common_options();
 		if ( $this->is_active_child_page_index( $options ) ) {
@@ -268,7 +280,7 @@ class WP_Widget_vkExUnit_widget_page extends WP_Widget {
 		if ( current_user_can( 'edit_pages' ) ) {
 			?>
 	<div class="veu_adminEdit">
-		<a href="<?php echo site_url(); ?>/wp-admin/post.php?post=<?php echo $pageid; ?>&action=edit" class="btn btn-default btn-sm"><?php _e( 'Edit', 'vk-all-in-one-expansion-unit' ); ?></a>
+		<a href="<?php echo site_url(); ?>/wp-admin/post.php?post=<?php echo absint( $pageid ); ?>&action=edit" class="btn btn-default btn-sm"><?php _e( 'Edit', 'vk-all-in-one-expansion-unit' ); ?></a>
 	</div>
 			<?php
 		}

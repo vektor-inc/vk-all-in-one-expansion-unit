@@ -90,6 +90,9 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
+[ Security Fix ] Hardened the Post Type Manager, the CTA block and the Page widget.
+[ Security Fix ] Hardened the output of the widget and contact information settings.
+
 = 9.126.4 =
 [ Security Fix ][ Insert Ads ] Harden the ad code settings.
 

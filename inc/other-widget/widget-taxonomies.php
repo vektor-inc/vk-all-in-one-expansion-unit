@@ -30,6 +30,13 @@ class WP_Widget_VK_taxonomy_list extends WP_Widget {
 		return __( 'Displays a categories and custom taxonomies list.', 'vk-all-in-one-expansion-unit' );
 	}
 
+	/**
+	 * Render widget content. / ウィジェットの内容を表示する。
+	 *
+	 * @param array $args Display wrappers. / 表示用ラッパー.
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return void
+	 */
 	function widget( $args, $instance ) {
 		$instance = static::get_defaults( $instance );
 
@@ -48,7 +55,7 @@ class WP_Widget_VK_taxonomy_list extends WP_Widget {
 		?>
 		<?php echo $args['before_widget']; ?>
 		<div class="sideWidget widget_taxonomies widget_nav_menu">
-			<?php echo $args['before_title'] . $instance['label'] . $args['after_title']; ?>
+			<?php echo $args['before_title'] . wp_kses_post( $instance['label'] ) . $args['after_title']; ?>
 			<ul class="localNavi">
 
 				<?php

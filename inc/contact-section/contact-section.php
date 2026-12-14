@@ -233,7 +233,7 @@ class VkExUnit_Contact {
 	<table class="form-table" id="vkEx_contact_info"<?php echo $display; ?>>
 	<tr>
 	<th><label for="contact_image"><?php _e( 'Inquiry Banner image', 'vk-all-in-one-expansion-unit' ); ?></label></th>
-<td><input type="text" name="vkExUnit_contact[contact_image]" id="contact_image" value="<?php echo $options['contact_image']; ?>" style="width:60%;" />
+<td><input type="text" name="vkExUnit_contact[contact_image]" id="contact_image" value="<?php echo esc_attr( $options['contact_image'] ); ?>" style="width:60%;" />
 <button id="media_src_contact_image" class="media_btn button button-default"><?php _e( 'Select Image' ); ?></button>
 <p><?php _e( 'Display the image instead of the above inquiry information', 'vk-all-in-one-expansion-unit' ); ?><p>
 </td>
@@ -535,7 +535,7 @@ class VkExUnit_Contact {
 			$cont .= '</p>';
 
 			if ( $options['contact_link'] && $options['button_text'] ) {
-				$cont .= '<a href="' . $options['contact_link'] . '"' . $link_target . ' class="btn btn-primary btn-lg contact_bt">';
+				$cont .= '<a href="' . esc_url( $options['contact_link'] ) . '"' . $link_target . ' class="btn btn-primary btn-lg contact_bt">';
 				$cont .= '<span class="contact_bt_txt">';
 				// ボタンラベルの前後に置く装飾アイコン。同じボタン内にラベルテキストがあるため読み上げから除外する。
 				// Decorative icons before / after the button label. The label text is in the same button, so hide them from screen readers.
@@ -549,7 +549,7 @@ class VkExUnit_Contact {
 				$cont .= '</span>';
 
 				if ( isset( $options['button_text_small'] ) && $options['button_text_small'] ) {
-					$cont .= '<span class="contact_bt_subTxt">' . $options['button_text_small'] . '</span>';
+					$cont .= '<span class="contact_bt_subTxt">' . wp_kses_post( $options['button_text_small'] ) . '</span>';
 				}
 
 				$cont .= '</a>';

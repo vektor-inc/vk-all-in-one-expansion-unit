@@ -58,6 +58,13 @@ class WP_Widget_Button extends WP_Widget {
 		return $description;
 	}
 
+	/**
+	 * Render widget content. / ウィジェットの内容を表示する。
+	 *
+	 * @param array $args Display wrappers. / 表示用ラッパー.
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return void
+	 */
 	function widget( $args, $instance ) {
 		$options = self::get_btn_options( $instance );
 
@@ -79,7 +86,7 @@ class WP_Widget_Button extends WP_Widget {
 
 		if ( $options['linkurl'] && $options['title'] ) : ?>
 		<div class="veu_button">
-			<a class="<?php echo implode( ' ', $classes ); ?>" href="<?php echo esc_url( $options['linkurl'] ); ?>"<?php echo $blank; ?>>
+			<a class="<?php echo esc_attr( implode( ' ', $classes ) ); ?>" href="<?php echo esc_url( $options['linkurl'] ); ?>"<?php echo $blank; ?>>
 			<span class="button_mainText">
 
 			<?php
@@ -122,7 +129,7 @@ class WP_Widget_Button extends WP_Widget {
 
 			</span>
 			<?php if ( $options['subtext'] ) : ?>
-				<span class="veu_caption button_subText"><?php echo htmlspecialchars( $options['subtext'] ); ?></span>
+				<span class="veu_caption button_subText"><?php echo esc_html( $options['subtext'] ); ?></span>
 			<?php endif; ?>
 			</a>
 		</div>
@@ -146,6 +153,12 @@ class WP_Widget_Button extends WP_Widget {
 		return wp_parse_args( $option, $defaults );
 	}
 
+	/**
+	 * Render widget settings. / ウィジェットの設定フォームを表示する。
+	 *
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return void
+	 */
 	function form( $instance ) {
 		$instance = self::get_btn_options( $instance );
 
@@ -153,7 +166,7 @@ class WP_Widget_Button extends WP_Widget {
 		<div class="warp" style="padding: 1em 0;line-height: 2.5em;">
 
 		<?php _e( 'Main text(Required):', 'vk-all-in-one-expansion-unit' ); ?>
-		<input type="text" id="<?php echo $this->get_field_id( 'title' ); ?>" name="<?php echo $this->get_field_name( 'title' ); ?>" style="width:100%; margin-bottom: 0.5em;" value="<?php echo $instance['title']; ?>">
+		<input type="text" id="<?php echo $this->get_field_id( 'title' ); ?>" name="<?php echo $this->get_field_name( 'title' ); ?>" style="width:100%; margin-bottom: 0.5em;" value="<?php echo esc_attr( $instance['title'] ); ?>">
 
 		<?php
 		// icon font class input

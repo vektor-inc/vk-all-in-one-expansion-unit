@@ -76,6 +76,12 @@ class WP_Widget_vkExUnit_fbPagePlugin extends WP_Widget {
 	}
 
 
+	/**
+	 * Render widget settings. / ウィジェットの設定フォームを表示する。
+	 *
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return void
+	 */
 	function form( $instance ) {
 
 		$defaults = array(
@@ -92,17 +98,17 @@ class WP_Widget_vkExUnit_fbPagePlugin extends WP_Widget {
 
 		<?php // タイトル ?>
 		<label for="<?php echo $this->get_field_id( 'label' ); ?>"><?php _e( 'Title:', 'vk-all-in-one-expansion-unit' ); ?></label><br/>
-		<input type="text" id="<?php echo $this->get_field_id( 'label' ); ?>-title" name="<?php echo $this->get_field_name( 'label' ); ?>" value="<?php echo $instance['label']; ?>" />
+		<input type="text" id="<?php echo $this->get_field_id( 'label' ); ?>-title" name="<?php echo $this->get_field_name( 'label' ); ?>" value="<?php echo esc_attr( $instance['label'] ); ?>" />
 		<br/>
 
 		<?php // URL ?>
 		<label for="<?php echo $this->get_field_id( 'page_url' ); ?>"><?php echo 'Facebook Page URL'; ?></label><br/>
-		<input type="text" id="<?php echo $this->get_field_id( 'page_url' ); ?>" name="<?php echo $this->get_field_name( 'page_url' ); ?>" value="<?php echo $instance['page_url']; ?>" />
+		<input type="text" id="<?php echo $this->get_field_id( 'page_url' ); ?>" name="<?php echo $this->get_field_name( 'page_url' ); ?>" value="<?php echo esc_attr( $instance['page_url'] ); ?>" />
 		<br/>
 
 		<?php // Height ?>
 		<label for="<?php echo $this->get_field_id( 'height' ); ?>"><?php _e( 'Height', 'vk-all-in-one-expansion-unit' ); ?></label><br/>
-		<input type="text" id="<?php echo $this->get_field_id( 'height' ); ?>" name="<?php echo $this->get_field_name( 'height' ); ?>" value="<?php echo $instance['height']; ?>" />
+		<input type="text" id="<?php echo $this->get_field_id( 'height' ); ?>" name="<?php echo $this->get_field_name( 'height' ); ?>" value="<?php echo esc_attr( $instance['height'] ); ?>" />
 		<br/>
 
 		<?php // showFaces ?>

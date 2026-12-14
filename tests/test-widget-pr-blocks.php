@@ -6,9 +6,92 @@
  */
 
 /**
- * PR Blocks ウィジェットの update() のテスト。
+ * PR Blocks ウィジェットの update() のテスト.
  */
 class WidgetPrBlocksTest extends WP_UnitTestCase {
+
+	/**
+	 * 保存時と表示時に検証する色の組み合わせを返す.
+	 *
+	 * @return array 入力値と検証後の値.
+	 */
+	public function provide_icon_colors() {
+		return array(
+			array( '#fff', '#fff' ),
+			array( '#1e73be', '#1e73be' ),
+			array( 'rgba(0,0,0,0.5)', 'rgba(0,0,0,0.5)' ),
+			array( 'red', 'red' ),
+			array( '', '' ),
+			array( 'red;display:none', '' ),
+		);
+	}
+
+	/**
+	 * すべてのブロックで保存する値を色に限定する.
+	 *
+	 * @dataProvider provide_icon_colors
+	 * @param string $color 入力する色.
+	 * @param string $expected 保存する色.
+	 * @return void
+	 */
+	public function test_update_validates_icon_colors( $color, $expected ) {
+		$widget   = new WP_Widget_vkExUnit_PR_Blocks();
+		$instance = array( 'block_count' => 4 );
+		for ( $i = 1; $i <= 4; ++$i ) {
+			$instance[ 'iconFont_bgColor_' . $i ] = $color;
+		}
+
+		// 全ブロックの保存結果を検証する.
+		$saved = $widget->update( $instance, array() );
+		for ( $i = 1; $i <= 4; ++$i ) {
+			$this->assertSame( $expected, $saved[ 'iconFont_bgColor_' . $i ] );
+		}
+	}
+
+	/**
+	 * 保存済みの色も検証し、不正な値は空の色と同じ表示にする.
+	 *
+	 * @dataProvider provide_icon_colors
+	 * @param string $color 保存済みの色.
+	 * @param string $expected 出力する色.
+	 * @return void
+	 */
+	public function test_widget_validates_stored_icon_colors( $color, $expected ) {
+		$widget = new WP_Widget_vkExUnit_PR_Blocks();
+		$args   = array_fill_keys( array( 'before_widget', 'after_widget', 'before_title', 'after_title' ), '' );
+
+		// 塗りの有無ごとに、保存処理を通さず直接表示する.
+		foreach ( array( '', 'no_paint' ) as $background ) {
+			$instance = array( 'block_count' => 4 );
+			for ( $i = 1; $i <= 4; ++$i ) {
+				$instance[ 'iconFont_class_' . $i ]   = 'fa-solid fa-star';
+				$instance[ 'iconFont_bgColor_' . $i ] = $color;
+				$instance[ 'iconFont_bgType_' . $i ]  = $background;
+			}
+			ob_start();
+			$widget->widget( $args, $instance );
+			$output = ob_get_clean();
+
+			// 枠線・背景・アイコンの色を、それぞれ全ブロックで確認する.
+			$outer_style = 'border:1px solid ' . $expected . ';';
+			if ( '' === $background ) {
+				$outer_style .= 'background-color:' . $expected . ';';
+			}
+			$icon_style = 'no_paint' === $background ? $expected : '#fff';
+			$this->assertSame( 4, substr_count( $output, 'style="' . $outer_style . '"' ) );
+			$this->assertSame( 4, substr_count( $output, 'style="color:' . $icon_style . ';"' ) );
+
+			if ( '' === $expected ) {
+				// 不正な保存値の表示全体が、既存の空文字の表示と一致する.
+				for ( $i = 1; $i <= 4; ++$i ) {
+					$instance[ 'iconFont_bgColor_' . $i ] = '';
+				}
+				ob_start();
+				$widget->widget( $args, $instance );
+				$this->assertSame( ob_get_clean(), $output );
+			}
+		}
+	}
 
 	/**
 	 * block_count が4未満のとき、存在しないブロックのキーを update() がガードすることのテスト。

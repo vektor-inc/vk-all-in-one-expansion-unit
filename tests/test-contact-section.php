@@ -18,6 +18,119 @@ class ContactSectionTest extends WP_UnitTestCase {
 	use VEU_Test_Textarea_Values;
 
 	/**
+	 * 保存時のサニタイズを経由しない設定値も、出力時に安全化されることを確認する。
+	 * Verify output escaping for options that bypass save-time sanitization.
+	 *
+	 * @dataProvider contact_output_escaping_provider
+	 * @param array  $options 設定値 / Option values.
+	 * @param string $expected 期待する HTML / Expected HTML.
+	 * @param string $unexpected 出力を禁止する HTML / Forbidden HTML.
+	 * @param bool   $admin 管理画面を検証するか / Whether to check the admin form.
+	 * @return void
+	 */
+	public function test_render_contact_settings_output_escaping( $options, $expected, $unexpected, $admin ) {
+		$original_option = get_option( 'vkExUnit_contact', false );
+		$before_kses     = '';
+		// 最終の一括サニタイズより前に、各設定値の出力が安全であることも確認する。
+		// Also check each setting before the final sanitization of the entire section.
+		$capture = function ( $html ) use ( &$before_kses ) {
+			$before_kses = $html;
+			return $html;
+		};
+		add_filter( 'vkExUnit_contact_custom', $capture );
+
+		try {
+			// 管理画面の保存処理を通さず、オプションへ直接設定する。
+			// Set the option directly without the admin save handler.
+			update_option( 'vkExUnit_contact', $options );
+			if ( $admin ) {
+				require_once ABSPATH . 'wp-admin/includes/template.php';
+				ob_start();
+				try {
+					VkExUnit_Contact::instance()->options_page();
+					$html = ob_get_contents();
+				} finally {
+					ob_end_clean();
+				}
+			} else {
+				$html = VkExUnit_Contact::render_contact_section_html();
+				$this->assertStringContainsString( $expected, $before_kses );
+				$this->assertStringNotContainsString( $unexpected, $before_kses );
+			}
+			$this->assertStringContainsString( $expected, $html );
+			$this->assertStringNotContainsString( $unexpected, $html );
+		} finally {
+			// フィルターと保存値を復元する。
+			// Restore the filter and saved option.
+			remove_filter( 'vkExUnit_contact_custom', $capture );
+			if ( false === $original_option ) {
+				delete_option( 'vkExUnit_contact' );
+			} else {
+				update_option( 'vkExUnit_contact', $original_option );
+			}
+		}
+	}
+
+	/**
+	 * 出力時の安全化と正常値の維持を検証するケース。
+	 * Cases for output escaping and preserving valid values.
+	 *
+	 * @return array テストケース / Test cases.
+	 */
+	public function contact_output_escaping_provider() {
+		return array(
+			'link attribute injection'  => array(
+				array( 'contact_link' => 'https://example.com/a" data-x="y' ),
+				'href="https://example.com/a%20data-x=y"',
+				'data-x="y"',
+				false,
+			),
+			'link unsafe protocol'      => array(
+				array( 'contact_link' => 'javascript:alert(1)' ),
+				'href=""',
+				'javascript:',
+				false,
+			),
+			'link normal URL'           => array(
+				array( 'contact_link' => 'https://example.com/contact/' ),
+				'href="https://example.com/contact/"',
+				'data-x=',
+				false,
+			),
+			'subtext forbidden tag'     => array(
+				array( 'button_text_small' => '<iframe src="https://example.com/"></iframe><strong>Contact</strong>' ),
+				'<span class="contact_bt_subTxt"><strong>Contact</strong></span>',
+				'<iframe',
+				false,
+			),
+			'subtext allowed markup'    => array(
+				array( 'button_text_small' => 'Ask <strong>us</strong>' ),
+				'<span class="contact_bt_subTxt">Ask <strong>us</strong></span>',
+				'&lt;strong&gt;',
+				false,
+			),
+			'image attribute injection' => array(
+				array(
+					'contact_image'     => 'a" data-x="y',
+					'contact_image_alt' => 'Banner',
+				),
+				'id="contact_image" value="a&quot; data-x=&quot;y"',
+				'data-x="y"',
+				true,
+			),
+			'image normal URL'          => array(
+				array(
+					'contact_image'     => 'https://example.com/banner.png',
+					'contact_image_alt' => 'Banner',
+				),
+				'id="contact_image" value="https://example.com/banner.png"',
+				'data-x=',
+				true,
+			),
+		);
+	}
+
+	/**
 	 * render_contact_section_html のテスト。
 	 * 1. 装飾アイコン（電話 / 封筒 / 矢印）に aria-hidden="true" が付く事。
 	 * 2. バナー画像表示時に、代替テキストと aria-label が排他で出力される事。

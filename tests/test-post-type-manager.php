@@ -11,6 +11,71 @@
 class PostTypeManagerTest extends WP_UnitTestCase {
 
 	/**
+	 * Check AJAX authorization against the settings editing capability.
+	 * 設定の編集権限に基づく AJAX の許可・拒否を確認する。
+	 *
+	 * @return void
+	 */
+	public function test_ajax_check_taxonomy_shared_permissions() {
+		$original_user = get_current_user_id();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Preserve request state in tests / テストのリクエスト状態を退避.
+		$original_post = $_POST;
+		$cases         = array(
+			array(
+				'role'                => 'subscriber',
+				'grant'               => false,
+				'expected'            => false,
+				'test_condition_name' => '購読者は拒否される',
+			),
+			array(
+				'role'                => 'editor',
+				'grant'               => false,
+				'expected'            => false,
+				'test_condition_name' => '通常の投稿編集者も拒否される',
+			),
+			array(
+				'role'                => 'administrator',
+				'grant'               => false,
+				'expected'            => true,
+				'test_condition_name' => '管理者は許可される',
+			),
+			array(
+				'role'                => 'subscriber',
+				'grant'               => true,
+				'expected'            => true,
+				'test_condition_name' => '専用編集権限を付与した購読者は許可される',
+			),
+		);
+
+		try {
+			// Exercise the handler with a valid nonce for each user.
+			// 各利用者に有効な nonce でハンドラーを実行する.
+			foreach ( $cases as $case ) {
+				$user = self::factory()->user->create_and_get( array( 'role' => $case['role'] ) );
+				if ( $case['grant'] ) {
+					$user->add_cap( 'edit_post_type_manages' );
+				}
+				wp_set_current_user( $user->ID );
+				$json = $this->run_ajax_and_get_json(
+					array(
+						'nonce'         => wp_create_nonce( 'check_taxonomy_shared' ),
+						'taxonomy_slug' => 'not_shared',
+					)
+				);
+				$this->assertSame( $case['expected'], $json['success'], $case['test_condition_name'] );
+				if ( $case['expected'] ) {
+					$this->assertFalse( $json['data']['is_shared'] );
+				} else {
+					$this->assertSame( 'Permission denied', $json['data']['message'] );
+				}
+			}
+		} finally {
+			$_POST = $original_post;
+			wp_set_current_user( $original_user );
+		}
+	}
+
+	/**
 	 * Test user ID.
 	 *
 	 * @var int

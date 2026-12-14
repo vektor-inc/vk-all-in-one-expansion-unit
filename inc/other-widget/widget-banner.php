@@ -30,6 +30,13 @@ class WidgetBanner extends WP_Widget {
 		return $description;
 	}
 
+	/**
+	 * Render the banner. / バナーを表示する。
+	 *
+	 * @param array $args Display wrappers. / 表示用ラッパー.
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return void
+	 */
 	public function widget( $args, $instance ) {
 		$instance = self::get_bnr_option( $instance );
 		$image    = null;
@@ -44,7 +51,7 @@ class WidgetBanner extends WP_Widget {
 		if ( $instance['href'] ) {
 			echo '<a href="' . esc_url( $instance['href'] ) . '" class="veu_banner"' . ( ( $instance['blank'] ) ? ' target="_blank"' : '' ) . ' >';
 		}
-		echo '<img src="' . $image[0] . '" alt="' . $alt . '" />';
+		echo '<img src="' . esc_url( $image[0] ) . '" alt="' . $alt . '" />';
 		if ( $instance['href'] ) {
 			echo '</a>';
 		}

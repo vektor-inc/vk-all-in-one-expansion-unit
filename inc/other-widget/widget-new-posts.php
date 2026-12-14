@@ -57,9 +57,13 @@ class WP_Widget_vkExUnit_post_list extends WP_Widget {
 		return $title;
 	}
 
-	/*
-		Widget
-	/*-------------------------------------------*/
+	/**
+	 * Render recent posts. / 新着記事を表示する。
+	 *
+	 * @param array $args Display wrappers. / 表示用ラッパー.
+	 * @param array $instance Widget settings. / ウィジェット設定.
+	 * @return void
+	 */
 	function widget( $args, $instance ) {
 		$instance = static::get_options( $instance );
 		$title    = $this->get_widget_title( $instance );
@@ -69,11 +73,11 @@ class WP_Widget_vkExUnit_post_list extends WP_Widget {
 		}
 
 		echo $args['before_widget'];
-		echo '<div class="veu_postList pt_' . $instance['format'] . '">';
+		echo '<div class="veu_postList pt_' . esc_attr( $instance['format'] ) . '">';
 
 		if ( ! empty( $title ) ) {
 			echo $args['before_title'];
-			echo $title;
+			echo wp_kses_post( $title );
 			echo $args['after_title'];
 		}
 
@@ -455,9 +459,18 @@ class WP_Widget_vkExUnit_post_list extends WP_Widget {
 		<?php
 	}
 
+	/**
+	 * Sanitize widget settings. / ウィジェット設定をサニタイズする。
+	 *
+	 * @param array $new_instance Submitted settings. / 新しい設定.
+	 * @param array $old_instance Previous settings. / 以前の設定.
+	 * @return array Sanitized settings. / サニタイズ済みの設定.
+	 */
 	function update( $new_instance, $old_instance ) {
-		$instance              = $old_instance;
-		$instance['format']    = $new_instance['format'];
+		$instance = $old_instance;
+		// Only accept formats offered by the form. / フォームにある表示形式だけ保存する.
+		$format                = isset( $new_instance['format'] ) ? $new_instance['format'] : '';
+		$instance['format']    = in_array( $format, array( '0', '1', 0, 1 ), true ) ? (string) $format : '0';
 		$instance['count']     = $new_instance['count'];
 		$instance['title']     = wp_kses_post( $new_instance['title'] );
 		$instance['media_url'] = esc_url( $new_instance['media_url'] );

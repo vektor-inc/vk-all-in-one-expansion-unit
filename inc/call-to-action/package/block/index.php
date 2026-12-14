@@ -160,6 +160,14 @@ function veu_cta_block_data() {
 }
 add_action( 'enqueue_block_editor_assets', 'veu_cta_block_data' );
 
+/**
+ * Render the CTA block.
+ * CTA ブロックの表示内容を生成する。
+ *
+ * @param array  $attributes ブロック属性 / Block attributes.
+ * @param string $content    ブロックの内容 / Block content.
+ * @return string 表示用 HTML / Rendered HTML.
+ */
 function veu_cta_block_callback( $attributes, $content ) {
 	$attributes = wp_parse_args(
 		$attributes,
@@ -173,7 +181,7 @@ function veu_cta_block_callback( $attributes, $content ) {
 
 	global $post;
 	$post_config = '';
-	if ( $post ) {
+	if ( $post instanceof WP_Post ) {
 		// 表示（CTA配置）側ページの CTA 表示設定を取得.
 		$post_config = get_post_meta( $post->ID, 'vkexunit_cta_each_option', true );
 	}
@@ -192,7 +200,7 @@ function veu_cta_block_callback( $attributes, $content ) {
 					( ! empty( $cta_post ) && ( 'trash' === $cta_post->post_status ) )
 					) {
 					// IDが指定されているが、指定されたIの CTA が存在しない場合はエラーを表示.
-					if ( is_user_logged_in() && current_user_can( 'edit_page', $post->ID ) ) {
+					if ( $post instanceof WP_Post && is_user_logged_in() && current_user_can( 'edit_page', $post->ID ) ) {
 						// 編集権限があるユーザーにのみ表示
 						// is_admin() が効かない && block.jsx 側で指定idのCTAが存在するかどうか判定するために、
 						// wp.data.select( 'core' ).getEntityRecords( 'postType', 'post', { per_page: -1, include: postId } ) したが取得できなかったため、current_user_can で判定.

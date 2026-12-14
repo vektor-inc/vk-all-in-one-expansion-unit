@@ -10,6 +10,59 @@
  */
 class WidgetProfileTest extends WP_UnitTestCase {
 
+	/**
+	 * Verify saved colors and output. / 色の保存値と出力を検証する。
+	 */
+	public function test_icon_color_validation() {
+		$widget = new WP_Widget_vkExUnit_profile();
+		$cases  = array(
+			array( 'red;display:none', '' ),
+			array( '#fff', '#fff' ),
+			array( '#abcd', '#abcd' ),
+			array( '#1e73be', '#1e73be' ),
+			array( '#12345678', '#12345678' ),
+			array( 'rgba(0,0,0,0.5)', 'rgba(0,0,0,0.5)' ),
+			array( 'rgb(100% 0% 0% / 50%)', 'rgb(100% 0% 0% / 50%)' ),
+			array( 'hsl(120, 50%, 50%)', 'hsl(120, 50%, 50%)' ),
+			array( 'hsla(120, 50%, 50%, .5)', 'hsla(120, 50%, 50%, .5)' ),
+			array( 'red', 'red' ),
+			array( 'transparent', 'transparent' ),
+			array( '  #fff  ', '#fff' ),
+			array( '', '' ),
+			array( '#12345', '' ),
+			array( 'rgb(url(1))', '' ),
+		);
+
+		foreach ( $cases as $case ) {
+			// Validate colors on save. / 保存時に色の形式を検証する.
+			$instance               = array_fill_keys( array( 'label', 'mediaFile', 'mediaAlt', 'profile', 'mediaAlign', 'mediaSize', 'facebook', 'twitter', 'mail', 'youtube', 'rss', 'instagram', 'linkedin', 'iconFont_bgType' ), '' );
+			$instance['icon_color'] = $case[0];
+			$saved                  = $widget->update( $instance, array() );
+			$this->assertSame( $case[1], $saved['icon_color'], $case[0] );
+
+			// Validate stored colors for each background. / 保存済みの値も、すべての背景形式で検証する.
+			foreach ( array( '', 'no_paint', 'no_paint_frame' ) as $background ) {
+				$instance['iconFont_bgType'] = $background;
+				$empty_outer                 = array(
+					''               => ' class="bg_fill"',
+					'no_paint'       => ' style="background:none;"',
+					'no_paint_frame' => ' style="border:none;background:none; width:30px; height:30px;"',
+				);
+				$outer                       = $empty_outer[ $background ];
+				$icon                        = '';
+				if ( '' !== $case[1] ) {
+					$outer = '' === $background ? ' style="border-color:' . $case[1] . ';background-color:' . $case[1] . ';"' : $outer;
+					if ( 'no_paint' === $background ) {
+						$outer = ' style="border-color: ' . $case[1] . '; background:none;"';
+					}
+					$icon = ' style="color:' . ( '' === $background ? '#fff' : $case[1] ) . ';"';
+				}
+				$this->assertSame( $outer, WP_Widget_vkExUnit_profile::outer_css( $instance ), $case[0] );
+				$this->assertSame( $icon, WP_Widget_vkExUnit_profile::icon_css( $instance ), $case[0] );
+			}
+		}
+	}
+
 	function test_image_align() {
 
 		$test_media_align = array(

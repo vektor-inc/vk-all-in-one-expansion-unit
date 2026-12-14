@@ -1156,13 +1156,23 @@ if ( ! class_exists( 'VK_Post_Type_Manager' ) ) {
 		}
 
 		/**
+		 * Check shared taxonomy settings for authorized users.
 		 * AJAX: タクソノミーが共有されているかチェック
+		 *
+		 * @return void
 		 */
 		public static function ajax_check_taxonomy_shared() {
 			// nonce チェック.
 			$nonce = isset( $_POST['nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['nonce'] ) ) : '';
 			if ( empty( $nonce ) || ! wp_verify_nonce( $nonce, 'check_taxonomy_shared' ) ) {
 				wp_die( 'Security check failed' );
+			}
+
+			// Match the editing capability used by the settings screen.
+			// 投稿タイプ設定の管理画面と同じ編集権限で制限する.
+			$post_type = get_post_type_object( 'post_type_manage' );
+			if ( ! $post_type || ! current_user_can( $post_type->cap->edit_posts ) ) {
+				wp_send_json_error( array( 'message' => 'Permission denied' ), 403 );
 			}
 
 			$taxonomy_slug   = isset( $_POST['taxonomy_slug'] ) ? sanitize_text_field( wp_unslash( $_POST['taxonomy_slug'] ) ) : '';
