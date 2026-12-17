@@ -216,9 +216,24 @@ const closeWelcomeModalIfPresent = async ( page: Page ): Promise< void > => {
 
 // Block Editor が操作可能になるまで待つ。
 const waitForBlockEditorReady = async ( page: Page ): Promise< void > => {
-	await page
-		.getByRole( 'button', { name: 'Block Inserter', exact: true } )
+	const blockInserter = page.getByRole( 'button', {
+		name: 'Block Inserter',
+		exact: true,
+	} );
+	const welcomeModal = page.locator( '.components-modal__frame' );
+
+	// Welcome guide modal は編集画面の読み込み後、closeWelcomeModalIfPresent() の
+	// 判定より遅れて表示されることがある。モーダルが開いている間は背景が
+	// aria-hidden になり、ロールで探す Block Inserter が見つからないため、
+	// Block Inserter を待つだけだと時間切れになる。
+	// そこで「Block Inserter が現れる」か「モーダルが現れる」のどちらかを待ち、
+	// モーダルなら閉じてから Block Inserter を待つ。
+	await blockInserter
+		.or( welcomeModal )
+		.first()
 		.waitFor( { timeout: 30000 } );
+	await closeWelcomeModalIfPresent( page );
+	await blockInserter.waitFor( { timeout: 30000 } );
 };
 
 test.describe( '編集画面：クロスオリジン iframe があるとブロックがエラー表示になる不具合 (#1452)', () => {
