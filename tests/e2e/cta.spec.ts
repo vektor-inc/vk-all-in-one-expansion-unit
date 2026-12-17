@@ -81,14 +81,23 @@ const resetPosts = (): void => {
 	}
 };
 
-// 編集画面で Welcome guide modal が表示されたら閉じる。
-const closeWelcomeModalIfPresent = async ( page: Page ): Promise<void> => {
-	const modal = page.locator( '.components-modal__frame' );
-	if ( await modal.isVisible() ) {
-		await page.click( 'button[aria-label="Close"]' );
-		// 固定スリープではなく、モーダルが実際に閉じるまで待つ。
-		await modal.waitFor( { state: 'hidden', timeout: 5000 } );
-	}
+// 編集画面の Welcome guide modal を、開いた時点で閉じるよう登録する。
+// このモーダルは編集画面の描画と前後して遅れて開くことがあり、開く時刻が読めない。
+// 「goto の直後に開いているか」を一度判定するだけでは、判定の後に開いたモーダルを
+// 閉じ損ね、タイトルのクリックなど後続の操作がモーダルに横取りされて時間切れになる。
+// そこで Playwright の addLocatorHandler で、クリック・入力・期待値の確認のたびに
+// 直前にモーダルが見えていれば閉じるようにする（固定のスリープは使わない）。
+// ハンドラーはモーダルが実際に見えなくなるまで待ってから、元の操作に戻る。
+// 閉じた記録が保存済みでモーダルが開かない場合は、何も実行されない。
+const closeWelcomeModalWhenShown = async ( page: Page ): Promise< void > => {
+	await page.addLocatorHandler(
+		page.locator( '.components-modal__frame' ),
+		async ( modal ) => {
+			await modal
+				.getByRole( 'button', { name: 'Close', exact: true } )
+				.click();
+		}
+	);
 };
 
 // Block Editor の編集領域 (iframe) が初期化されるまで待つ。
@@ -184,6 +193,9 @@ test.describe( 'CTA', () => {
 	test.beforeEach( async ( { page } ) => {
 		// ログイン ( id ベースのロケータを使う共通ヘルパー。utils/auth.ts 参照 )。
 		await login( page );
+
+		// 編集画面の案内ダイアログが（遅れて）開いても閉じるようにする。
+		await closeWelcomeModalWhenShown( page );
 	} );
 
 	test( 'CTA 未登録 → ブロック追加で No CTA registered メッセージ', async ( {
@@ -191,7 +203,6 @@ test.describe( 'CTA', () => {
 	} ) => {
 		// --- 通常投稿で CTA ブロックを追加（CTA 未登録の状態） ---
 		await page.goto( '/wp-admin/post-new.php' );
-		await closeWelcomeModalIfPresent( page );
 		await waitForBlockEditorReady( page );
 
 		await insertCtaBlock( page );
@@ -209,7 +220,6 @@ test.describe( 'CTA', () => {
 	} ) => {
 		// --- CTA 投稿 "Test CTA" を作成 ---
 		await page.goto( '/wp-admin/post-new.php?post_type=cta' );
-		await closeWelcomeModalIfPresent( page );
 		await waitForBlockEditorReady( page );
 
 		// タイトルと本文は iframe 内。
@@ -217,20 +227,18 @@ test.describe( 'CTA', () => {
 		await ctaTitle.click();
 		await ctaTitle.fill( 'Test CTA' );
 
-		// 本文プレースホルダー "Type / to choose a block" をクリック → タイプ。
-		// 最新の Block Editor では空の本文は textbox role を持たず、
-		// 「Add default block」ボタンとして表示されるためそれにフォーカスする。
+		// 空の本文は、WordPress 7.2 では role="button" のボタンではなく、
+		// role="document" で aria-label が「Add default block」の編集可能な
+		// 空のブロックとして描画される。role では探せないため、ラベルで特定して入力する。
 		await editorFrame( page )
-			.getByRole( 'button', { name: 'Add default block' } )
-			.click();
-		await page.keyboard.type( 'This is Test CTA' );
+			.getByLabel( 'Add default block', { exact: true } )
+			.fill( 'This is Test CTA' );
 
 		// 公開（Editor top bar の Publish ボタンクリック → 公開パネルが開く）。
 		await publishPost( page );
 
 		// --- 通常投稿で CTA ブロックを追加し Test CTA を選択 ---
 		await page.goto( '/wp-admin/post-new.php' );
-		await closeWelcomeModalIfPresent( page );
 		await waitForBlockEditorReady( page );
 
 		const postTitle = editorFrame( page ).getByLabel( 'Add title' );
@@ -280,16 +288,14 @@ test.describe( 'CTA', () => {
 		// CTA が完全に 0 件だと CTA ブロック側のアラートが
 		// 「No CTA registered.」に切り替わってしまうため、別ケースを再現する。
 		await page.goto( '/wp-admin/post-new.php?post_type=cta' );
-		await closeWelcomeModalIfPresent( page );
 		await waitForBlockEditorReady( page );
 
 		const cta2Title = editorFrame( page ).getByLabel( 'Add title' );
 		await cta2Title.click();
 		await cta2Title.fill( 'Test CTA 2' );
 		await editorFrame( page )
-			.getByRole( 'button', { name: 'Add default block' } )
-			.click();
-		await page.keyboard.type( 'This is Test CTA 2' );
+			.getByLabel( 'Add default block', { exact: true } )
+			.fill( 'This is Test CTA 2' );
 
 		await publishPost( page );
 
@@ -302,7 +308,6 @@ test.describe( 'CTA', () => {
 			.first()
 			.click();
 		await waitForBlockEditorReady( page );
-		await closeWelcomeModalIfPresent( page );
 
 		// 指定 CTA が存在しないメッセージ確認。
 		await expect(
