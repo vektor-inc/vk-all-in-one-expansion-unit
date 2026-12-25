@@ -378,7 +378,8 @@ class VK_Article_Srtuctured_Data {
 		if ( ! $errors ) {
 			return;
 		}
-		echo '<div class="notice notice-warning"><p>';
+		// 区切りのない不正入力でも通知が画面幅を広げないようにする.
+		echo '<div class="notice notice-warning"><p style="overflow-wrap: anywhere;">';
 		foreach ( $errors as $error ) {
 			$label = 'author_sameAs' === $error[0] ? __( 'URLs of social media, etc. (sameAs)', 'vk-all-in-one-expansion-unit' ) : __( 'Author image (image)', 'vk-all-in-one-expansion-unit' );
 			if ( 'author_sameAs' === $error[0] ) {
@@ -455,7 +456,7 @@ class VK_Article_Srtuctured_Data {
 		<?php
 		if ( current_user_can( 'upload_files' ) ) :
 			?>
-			<button type="button" class="button hide-if-no-js veu-author-select-image"><?php esc_html_e( 'Select from Media Library', 'vk-all-in-one-expansion-unit' ); ?></button><?php endif; ?>
+			<div class="hide-if-no-js" style="margin-top: 8px;"><button type="button" class="button veu-author-select-image"><?php esc_html_e( 'Select from Media Library', 'vk-all-in-one-expansion-unit' ); ?></button></div><?php endif; ?>
 			<p class="description" id="veu_author_image_url_description"><?php esc_html_e( 'Enter the URL of the author\'s photo (or logo for an organization).', 'vk-all-in-one-expansion-unit' ); ?>
 			<?php
 			if ( current_user_can( 'upload_files' ) ) {

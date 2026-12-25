@@ -148,6 +148,7 @@ class Author_Details_Test extends WP_UnitTestCase {
 			ob_start();
 			VK_Article_Srtuctured_Data::author_save_notice();
 			$notice = ob_get_clean();
+			$this->assertStringContainsString( 'overflow-wrap: anywhere;', $notice );
 			$this->assertStringContainsString( 'submitted line 2', $notice );
 			$this->assertStringContainsString( '&lt;script&gt;bad&lt;/script&gt;', $notice );
 			$this->assertStringNotContainsString( '<script>', $notice );

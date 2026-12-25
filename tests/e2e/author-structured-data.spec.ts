@@ -22,3 +22,44 @@ test( 'Author image picker returns focus and URL input updates preview', async (
 	await input.fill( '' );
 	await expect( page.locator( '#veu-author-image-preview' ) ).toBeHidden();
 } );
+
+// レイアウトはブラウザで検証し、長い不正入力による横あふれを防ぐ。
+test( 'Author fields keep notices and image controls within the viewport', async ( {
+	page,
+} ) => {
+	await login( page );
+	await page.goto( '/wp-admin/profile.php' );
+	const sameAs = page.locator( '#author_sameAs' );
+	const original = await sameAs.inputValue();
+	try {
+		await sameAs.fill( 'x'.repeat( 200 ) );
+		await page.locator( '#submit' ).click();
+		await expect( page.locator( '.notice-warning' ) ).toContainText(
+			'x'.repeat( 200 )
+		);
+		for ( const width of [ 375, 1280 ] ) {
+			await page.setViewportSize( { width, height: 900 } );
+			expect(
+				await page.evaluate(
+					() => document.documentElement.scrollWidth
+				)
+			).toBeLessThanOrEqual( width );
+			const input = await page
+				.locator( '#veu_author_image_url' )
+				.boundingBox();
+			const button = await page
+				.locator( '.veu-author-select-image' )
+				.boundingBox();
+			expect( input ).not.toBeNull();
+			expect( button ).not.toBeNull();
+			const gap = button!.y - input!.y - input!.height;
+			console.log( `Author image gap at ${ width }px: ${ gap }px` );
+			expect( gap ).toBeGreaterThanOrEqual( 8 );
+			expect( gap ).toBeLessThanOrEqual( 12 );
+			await page.screenshot( { path: `/tmp/1523-layout-${ width }.png`, fullPage: true } );
+		}
+	} finally {
+		await sameAs.fill( original );
+		await page.locator( '#submit' ).click();
+	}
+} );
