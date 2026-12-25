@@ -85,7 +85,7 @@ function veu_ai_crawler_robots_agents() {
 	// Reject injected lines and duplicate agents from filters.
 	// フィルター経由でも行の挿入や重複を許可しない.
 	foreach ( (array) $filtered as $key => $agent ) {
-		if ( ! is_string( $key ) || ! preg_match( '/^[a-zA-Z_-]+$/D', $key ) || ! is_array( $agent ) || ! isset( $agent['user_agent'], $agent['label'], $agent['description'] ) ) {
+		if ( ! preg_match( '/^[a-zA-Z0-9_-]+$/D', (string) $key ) || ! is_array( $agent ) || ! isset( $agent['user_agent'], $agent['label'], $agent['description'] ) ) {
 			continue;
 		}
 		if ( ! is_string( $agent['user_agent'] ) || ! preg_match( '/^[a-zA-Z_-]+$/D', $agent['user_agent'] ) || ! is_string( $agent['label'] ) || ! is_string( $agent['description'] ) ) {
@@ -96,7 +96,10 @@ function veu_ai_crawler_robots_agents() {
 			continue; }
 		$names[ $name ]   = true;
 		$agent['purpose'] = isset( $agent['purpose'] ) && in_array( $agent['purpose'], array( 'training', 'search' ), true ) ? $agent['purpose'] : 'other';
-		$valid[ $key ]    = $agent;
+		// Only the built-in description receives the trusted Search Console link.
+		// フィルターで変更した説明はプレーンテキストのまま扱う.
+		$agent['search_console_link'] = isset( $agents[ $key ] ) && 'google-extended' === $key && $agent['description'] === $agents[ $key ]['description'];
+		$valid[ $key ]                = $agent;
 	}
 	return $valid;
 }
@@ -175,7 +178,7 @@ add_action( 'veu_package_init', 'veu_ai_crawler_robots_register' );
 function veu_ai_crawler_robots_admin() {
 	$options = veu_ai_crawler_robots_sanitize( get_option( 'vkExUnit_ai_crawler_robots', array() ) );
 	echo '<div class="sectionBox"><h3>' . esc_html__( 'AI crawlers', 'vk-all-in-one-expansion-unit' ) . '</h3>';
-	echo '<p>' . esc_html( __( 'You can block programs that collect your site\'s content for AI (crawlers) one by one.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Check the ones you want to block, then save.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'No blocking rule is added for unchecked crawlers.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Blocking uses robots.txt to ask that your entire site be excluded.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'It is up to each crawler to honor this request.', 'vk-all-in-one-expansion-unit' ) ) . '</p>';
+	echo '<p>' . esc_html( __( 'You can block programs that collect your site\'s content for AI (crawlers) one by one.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Check the ones you want to block, then save.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'No blocking rule is added for unchecked crawlers.', 'vk-all-in-one-expansion-unit' ) ) . '</p><p>' . esc_html( __( 'Blocking uses robots.txt to ask that your entire site be excluded.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'It is up to each crawler to honor this request.', 'vk-all-in-one-expansion-unit' ) ) . '</p>';
 	$warnings = array();
 	if ( ! function_exists( 'get_home_path' ) ) {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -183,8 +186,13 @@ function veu_ai_crawler_robots_admin() {
 	if ( file_exists( get_home_path() . 'robots.txt' ) ) {
 		$warnings[] = __( 'A robots.txt file was found on your server.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'That file takes priority, so the settings below have no effect.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'Add the crawlers you want to block directly to the robots.txt file on your server.', 'vk-all-in-one-expansion-unit' );
 	}
-	if ( trim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' ) !== '' || ! get_option( 'permalink_structure' ) ) {
-		$warnings[] = __( 'WordPress cannot serve robots.txt at the domain root with this site URL or plain permalinks.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'Add the crawlers you want to block directly to the robots.txt file on your server.', 'vk-all-in-one-expansion-unit' );
+	if ( trim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' ) !== '' ) {
+		$warnings[] = __( 'Your public site URL is in a subdirectory, so these settings cannot be applied to robots.txt at the domain root.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'Add the crawlers you want to block directly to the robots.txt file on your server.', 'vk-all-in-one-expansion-unit' );
+	}
+	// A physical file takes priority even after changing permalinks.
+	// 実ファイルがある場合はパーマリンク変更で解決すると案内しない.
+	if ( ! $warnings && ! get_option( 'permalink_structure' ) ) {
+		echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'With plain permalinks, WordPress cannot serve robots.txt.', 'vk-all-in-one-expansion-unit' ) . ' ' . esc_html__( 'Change the permalink structure in Settings > Permalinks to apply these settings.', 'vk-all-in-one-expansion-unit' ) . ' <a href="' . esc_url( admin_url( 'options-permalink.php' ) ) . '">' . esc_html__( 'Open Settings > Permalinks', 'vk-all-in-one-expansion-unit' ) . '</a></p></div>';
 	}
 	foreach ( $warnings as $warning ) {
 		echo '<div class="notice notice-warning inline"><p>' . esc_html( $warning ) . '</p></div>'; }
@@ -207,8 +215,12 @@ function veu_ai_crawler_robots_admin() {
 		echo '<tr><th scope="row">' . esc_html( $label ) . '</th><td><fieldset><legend class="screen-reader-text">' . esc_html( $label ) . '</legend>';
 		foreach ( $members as $key => $agent ) {
 			echo '<p><label><input type="checkbox" name="vkExUnit_ai_crawler_robots[' . esc_attr( $key ) . ']" value="1" ' . checked( isset( $options[ $key ] ), true, false ) . ' aria-describedby="ai-crawler-' . esc_attr( $key ) . '"> ';
+			$description = esc_html( $agent['description'] );
+			if ( $agent['search_console_link'] ) {
+				$description = str_replace( 'Search Console', '<a href="https://search.google.com/search-console">Search Console</a>', $description );
+			}
 			/* translators: %s: Crawler name. */
-			echo esc_html( sprintf( __( 'Block %s', 'vk-all-in-one-expansion-unit' ), $agent['label'] ) ) . '</label><br><span class="description" id="ai-crawler-' . esc_attr( $key ) . '">' . esc_html( $agent['description'] ) . '</span></p>';
+			echo esc_html( sprintf( __( 'Block %s', 'vk-all-in-one-expansion-unit' ), $agent['label'] ) ) . '</label><br><span class="description" id="ai-crawler-' . esc_attr( $key ) . '">' . wp_kses( $description, array( 'a' => array( 'href' => array() ) ) ) . '</span></p>';
 		}
 		if ( 'training' === $purpose ) {
 			echo '<p>' . esc_html( __( 'Blocking asks that your site\'s content not be used for AI training from now on.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Content already collected cannot be withdrawn.', 'vk-all-in-one-expansion-unit' ) ) . '</p>'; }
@@ -216,10 +228,10 @@ function veu_ai_crawler_robots_admin() {
 			echo '<p>' . esc_html( __( 'Blocking makes your site less likely to appear in AI answers.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Leave these unchecked if you want visitors from AI answers.', 'vk-all-in-one-expansion-unit' ) ) . '</p>'; }
 		echo '</fieldset></td></tr>';
 	}
-	echo '<tr><th scope="row">' . esc_html( __( 'Check the result', 'vk-all-in-one-expansion-unit' ) ) . '</th><td><p>' . esc_html( __( 'After saving, open robots.txt and check that the crawlers you blocked are listed.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'If there is a robots.txt file on your server, that file takes priority and these settings have no effect.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Add the rules directly to that file.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'If robots.txt already has rules for the same crawler name, those rules take priority and ExUnit does not add its own.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'To change them, edit the original rules.', 'vk-all-in-one-expansion-unit' ) ) . '</p>';
-	echo '<a href="' . esc_url( preg_replace( '#^(https?://[^/]+).*$#', '$1/robots.txt', home_url( '/' ) ) ) . '">' . esc_html( __( 'robots.txt', 'vk-all-in-one-expansion-unit' ) ) . '</a></td></tr>';
+	echo '<tr><th scope="row">' . esc_html( __( 'Check the result', 'vk-all-in-one-expansion-unit' ) ) . '</th><td><p>' . esc_html( __( 'After saving, open robots.txt and check that the crawlers you blocked are listed.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'If there is a robots.txt file on your server, that file takes priority and these settings have no effect.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Add the rules directly to that file.', 'vk-all-in-one-expansion-unit' ) ) . '</p><p>' . esc_html( __( 'If robots.txt already has rules for the same crawler name, those rules take priority and ExUnit does not add its own.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'To change them, edit the original rules.', 'vk-all-in-one-expansion-unit' ) ) . '</p>';
+	echo '<a href="' . esc_url( preg_replace( '#^(https?://[^/]+).*$#', '$1/robots.txt', home_url( '/' ) ) ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( __( 'Open robots.txt (new tab)', 'vk-all-in-one-expansion-unit' ) ) . '</a></td></tr>';
 	echo '<tr><th scope="row">' . esc_html( __( 'Relation to Reading Settings', 'vk-all-in-one-expansion-unit' ) ) . '</th><td><p>' . esc_html( __( 'Turning on "Discourage search engines from indexing this site" does not block AI crawlers.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Check the crawlers you want to block on this screen as well.', 'vk-all-in-one-expansion-unit' ) ) . '</p>';
-	echo '<a href="' . esc_url( admin_url( 'options-reading.php' ) ) . '">' . esc_html( __( 'Reading Settings', 'vk-all-in-one-expansion-unit' ) ) . '</a></td></tr>';
+	echo '<a href="' . esc_url( admin_url( 'options-reading.php' ) ) . '">' . esc_html( __( 'Open Settings > Reading', 'vk-all-in-one-expansion-unit' ) ) . '</a></td></tr>';
 	echo '</table>';
 	submit_button();
 	echo '</div>';

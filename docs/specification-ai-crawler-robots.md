@@ -26,7 +26,7 @@
 
 ## 拡張
 
-`veu_ai_crawler_robots_agents` はキーごとの `user_agent` / `label` / `description` / `purpose` 配列を受け取る。キーと user_agent は英字・ハイフン・アンダースコアのみ。label と description は文字列必須。user_agent の重複は最初を優先。purpose は training / search、それ以外と省略は other に表示。不正な項目は捨て、出力時はエスケープする。フィルターで追加された新項目も拒否未選択から始まる。
+`veu_ai_crawler_robots_agents` はキーごとの `user_agent` / `label` / `description` / `purpose` 配列を受け取る。キーは英数字・ハイフン・アンダースコア（数字だけのキーも可）。user_agent は英字・ハイフン・アンダースコアのみ。label と description は文字列必須。user_agent の重複は最初を優先。purpose は training / search、それ以外と省略は other に表示。不正な項目は捨て、出力時はエスケープする。フィルターで追加された新項目も拒否未選択から始まる。
 
 ## 画面と警告
 
@@ -36,12 +36,18 @@
 
 > A robots.txt file was found on your server. That file takes priority, so the settings below have no effect. Add the crawlers you want to block directly to the robots.txt file on your server.
 
-公開URLが下位階層、または基本パーマリンクの場合も同位置に案内する。
+公開URLが下位階層なら、ドメイン直下の robots.txt に直接追記するよう案内する。
 
-> WordPress cannot serve robots.txt at the domain root with this site URL or plain permalinks. Add the crawlers you want to block directly to the robots.txt file on your server.
+> Your public site URL is in a subdirectory, so these settings cannot be applied to robots.txt at the domain root. Add the crawlers you want to block directly to the robots.txt file on your server.
+
+実ファイルも下位階層もない場合に限り、基本パーマリンクなら設定変更を案内する。実ファイルや下位階層との併発時は、パーマリンク変更で解決すると誤解されないよう直接追記の案内を優先する。
+
+> With plain permalinks, WordPress cannot serve robots.txt. Change the permalink structure in Settings > Permalinks to apply these settings.
+
+リンクは `Open Settings > Permalinks`（パーマリンク設定）、`Open robots.txt (new tab)`（ドメイン直下、新しいタブ、noopener noreferrer）、`Open Settings > Reading`（表示設定）。冒頭説明は「選択・保存」と「robots.txt による依頼・従うかはクローラー次第」の2段落。Check the result は「確認・実ファイル」と「同名指定の優先」の2段落。Google-Extended の標準説明の Search Console は https://search.google.com/search-console へのリンクにする。フィルターで変更した説明は任意の HTML を許可せず、プレーンテキストで表示する。
 
 コード確認: WordPress の WP_Rewrite::rewrite_rules() は permalink_structure が空なら空配列を返し、公開 home URL の path がルートでなければ robots.txt のルールを生成しない。WP::parse_request() はその rewrite ルールで robots クエリを設定するため、通常の /robots.txt では本フィルターが呼ばれない。サーバー独自の転送や CDN 配信は検出対象外。実ファイルは編集しない。
 
 ## 確認範囲
 
-PHPUnit: 初期一覧、値の検証、全解除、既存内容の保持、同名・未完グループ、非公開設定、フィルター経由の不正値と画面エスケープ。E2E: `tests/e2e/ai-crawler-robots.spec.ts` で画面保存→拒否出力→全解除→元の出力を確認。E2E 実行はディレクターへ引き継ぐ。
+PHPUnit: 初期一覧、値の検証、全解除、既存内容の保持、同名・未完グループ、非公開設定、フィルター経由の不正値・数字入りキーと画面エスケープ、条件別警告・リンク・段落。E2E: `tests/e2e/ai-crawler-robots.spec.ts` で画面保存→拒否出力と既存内容の完全保持→全解除→元の出力を確認。E2E 実行はディレクターへ引き継ぐ。

@@ -33,7 +33,10 @@ test( 'AI crawler blocking is added and removed through settings', async ( {
 			page,
 			section.locator( 'input[type="submit"]' )
 		);
-		expect( await robots() ).toContain( 'User-agent: GPTBot\nDisallow: /' );
+		const blocked = await robots();
+		expect( blocked ).toBe(
+			baseline + '\n\nUser-agent: GPTBot\nDisallow: /\n\n'
+		);
 		await section
 			.locator( 'input[name="vkExUnit_ai_crawler_robots[gptbot]"]' )
 			.uncheck();
