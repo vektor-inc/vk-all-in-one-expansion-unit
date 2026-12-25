@@ -53,10 +53,8 @@ test( 'Author fields keep notices and image controls within the viewport', async
 			expect( input ).not.toBeNull();
 			expect( button ).not.toBeNull();
 			const gap = button!.y - input!.y - input!.height;
-			console.log( `Author image gap at ${ width }px: ${ gap }px` );
 			expect( gap ).toBeGreaterThanOrEqual( 8 );
 			expect( gap ).toBeLessThanOrEqual( 12 );
-			await page.screenshot( { path: `/tmp/1523-layout-${ width }.png`, fullPage: true } );
 		}
 	} finally {
 		await sameAs.fill( original );
