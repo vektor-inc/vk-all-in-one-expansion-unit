@@ -27,6 +27,8 @@ class VK_Article_Srtuctured_Data {
 		add_action( 'show_user_profile', array( __CLASS__, 'add_user_meta_structure_data_ui' ) );
 		add_action( 'edit_user_profile', array( __CLASS__, 'add_user_meta_structure_data_ui' ) );
 		add_action( 'profile_update', array( __CLASS__, 'update_author_structure_data' ), 10, 2 );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_author_media' ) );
+		add_action( 'admin_notices', array( __CLASS__, 'author_save_notice' ) );
 		add_action( 'wp_head', array( __CLASS__, 'the_article_structure_data' ), 9999 );
 		add_action( 'veu_package_init', array( __CLASS__, 'register_setting' ) );
 	}
@@ -260,51 +262,203 @@ class VK_Article_Srtuctured_Data {
 	}
 
 	/**
-	 * Add Author Structure Date
+	 * プロフィール画面だけに画像選択を読み込む。
+	 * Load the image picker on profile screens only.
 	 *
-	 * @param $bool
+	 * @param string $hook 管理画面。 Admin screen.
+	 * @return void
+	 */
+	public static function enqueue_author_media( $hook ) {
+		if ( ! in_array( $hook, array( 'profile.php', 'user-edit.php' ), true ) ) {
+			return;
+		}
+		if ( current_user_can( 'upload_files' ) ) {
+			wp_enqueue_media();
+		}
+		wp_enqueue_script( 'veu-author-media', plugin_dir_url( __FILE__ ) . 'author-media.js', array( 'jquery', 'wp-a11y' ), filemtime( __DIR__ . '/author-media.js' ), true );
+	}
+
+	/**
+	 * HTTP(S) URL を検証する。
+	 * Validate an HTTP(S) URL.
+	 *
+	 * @param string $value 入力値。 Input.
+	 * @return string 有効な URL または空文字。 Valid URL or empty string.
+	 */
+	public static function sanitize_author_url( $value ) {
+		if ( preg_match( '/[\r\n\s<>]/', $value ) || ! preg_match( '#^https?://#i', $value ) || ! wp_parse_url( $value, PHP_URL_HOST ) ) {
+			return '';
+		}
+		return esc_url_raw( $value, array( 'http', 'https' ) );
+	}
+
+	/**
+	 * 著者の追加項目を保存し、不正な行を通知用に記録する。
+	 * Save author details and record rejected lines for a notice.
+	 *
+	 * @param int $user_id 編集対象。 Edited user.
+	 * @return void
+	 */
+	private static function save_author_details( $user_id ) {
+		$errors         = array();
+		$legacy_same_as = get_user_meta( $user_id, 'author_sameAs', true );
+		// 呼び出し元で権限確認済み。 Checked by the caller.
+		// phpcs:disable WordPress.Security.NonceVerification.Missing
+		foreach ( array( 'author_sameAs', 'veu_author_image_url', 'veu_author_job_title', 'veu_author_knows_about' ) as $key ) {
+			if ( ! isset( $_POST[ $key ] ) || ! is_string( $_POST[ $key ] ) ) {
+				continue;
+			}
+			$input = wp_unslash( $_POST[ $key ] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- 検証前の中間値。 Validated below.
+			if ( 'veu_author_job_title' === $key ) {
+				update_user_meta( $user_id, $key, wp_slash( sanitize_text_field( $input ) ) );
+				continue;
+			}
+			// 行番号は入力時の位置を維持する。 Keep original line numbers.
+			$values = array();
+			foreach ( 'veu_author_image_url' === $key ? array( $input ) : preg_split( '/\r\n|\r|\n/', $input ) as $line => $value ) {
+				$value = trim( $value );
+				if ( '' === $value ) {
+					continue;
+				}
+				$clean = 'veu_author_knows_about' === $key ? sanitize_text_field( $value ) : self::sanitize_author_url( $value );
+				// 既存 URL は正規化で変更しない。 Preserve the exact legacy URL.
+				if ( 'author_sameAs' === $key && is_string( $legacy_same_as ) && trim( $legacy_same_as ) === $value ) {
+					$clean = $legacy_same_as;
+				}
+				if ( '' !== $clean ) {
+					$values[] = $clean;
+				} elseif ( 'veu_author_knows_about' !== $key ) {
+					$errors[] = array( $key, $line + 1 );
+				}
+			}
+			$values = array_values( array_unique( $values ) );
+			if ( 'author_sameAs' === $key ) {
+				if ( $values || '' === trim( $input ) ) {
+					$first = $values ? array_shift( $values ) : '';
+					update_user_meta( $user_id, $key, wp_slash( $first ) );
+					update_user_meta( $user_id, 'veu_author_same_as_extra', wp_slash( $values ) );
+				}
+			} elseif ( 'veu_author_knows_about' === $key ) {
+				update_user_meta( $user_id, $key, wp_slash( $values ) );
+			} elseif ( $values || '' === trim( $input ) ) {
+				update_user_meta( $user_id, $key, wp_slash( $values ? $values[0] : '' ) );
+			}
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+		set_transient( 'veu_author_errors_' . get_current_user_id() . '_' . $user_id, $errors, 60 );
+	}
+
+	/**
+	 * 保存しなかった項目と行番号を表示する。
+	 * Show rejected fields and line numbers.
+	 *
+	 * @return void
+	 */
+	public static function author_save_notice() {
+		$screen = get_current_screen();
+		if ( ! $screen || ! in_array( $screen->base, array( 'profile', 'user-edit' ), true ) ) {
+			return;
+		}
+		global $user_id;
+		$target = $user_id ? $user_id : get_current_user_id();
+		$key    = 'veu_author_errors_' . get_current_user_id() . '_' . $target;
+		$errors = get_transient( $key );
+		delete_transient( $key );
+		if ( ! $errors ) {
+			return;
+		}
+		echo '<div class="notice notice-warning"><p>';
+		foreach ( $errors as $error ) {
+			$label = 'author_sameAs' === $error[0] ? __( 'URLs of social media, etc. (sameAs)', 'vk-all-in-one-expansion-unit' ) : __( 'Author image (image)', 'vk-all-in-one-expansion-unit' );
+			/* translators: 1: Field label, 2: Line number. */
+			echo esc_html( sprintf( __( '%1$s: line %2$d was not saved because it is not a valid HTTP(S) URL.', 'vk-all-in-one-expansion-unit' ), $label, $error[1] ) ) . '<br>';
+		}
+		echo '</p></div>';
+	}
+
+	/**
+	 * 著者情報の入力欄を表示する。 Render author fields.
+	 *
+	 * @return void
 	 */
 	public static function add_user_meta_structure_data_ui() {
 		global $user_id;
-		$author_type   = get_user_meta( $user_id, 'author_type', true ) ?: 'Organization';
+		$author_type   = get_user_meta( $user_id, 'author_type', true );
 		$author_name   = get_user_meta( $user_id, 'author_name', true );
 		$author_url    = get_user_meta( $user_id, 'author_url', true );
 		$author_sameAs = get_user_meta( $user_id, 'author_sameAs', true );
+		$extra         = get_user_meta( $user_id, 'veu_author_same_as_extra', true );
+		$author_sameAs = is_string( $author_sameAs ) ? $author_sameAs : '';
+		if ( is_array( $extra ) ) {
+			$author_sameAs .= "\n" . implode( "\n", array_filter( $extra, 'is_string' ) );
+		}
 
 		?>
 <h2 style="margin-top:2em;">
 		<?php esc_html_e( 'Author information structured data', 'vk-all-in-one-expansion-unit' ); ?>
 </h2>
+<p><?php esc_html_e( 'The information entered here is output as the author of each post in structured data (JSON-LD), so that search engines and AI can understand who wrote it.', 'vk-all-in-one-expansion-unit' ); ?> <?php esc_html_e( 'All items are optional.', 'vk-all-in-one-expansion-unit' ); ?></p>
 <table class="form-table">
 	<tr>
-		<th><label for='author_type'>@type</label></th>
+		<th scope="row"><label for='author_type'><?php esc_html_e( 'Type (@type)', 'vk-all-in-one-expansion-unit' ); ?></label></th>
 		<td>
-			<select name='author_type' id='author_type'>
-				<option value='organization' <?php echo ( ( $author_type == 'organization' ) ) ? 'selected' : ''; ?>>
-					Organization</option>
-				<option value='person' <?php echo ( ( $author_type == 'person' ) ) ? 'selected' : ''; ?>>Person</option>
+			<select name='author_type' id='author_type' aria-describedby='author_type_description'>
+				<option value='organization' <?php echo ( ( 'organization' === $author_type ) ) ? 'selected' : ''; ?>>
+					<?php esc_html_e( 'Organization', 'vk-all-in-one-expansion-unit' ); ?> (Organization)</option>
+				<option value='person' <?php echo ( ( 'person' === $author_type ) ) ? 'selected' : ''; ?>><?php esc_html_e( 'Person', 'vk-all-in-one-expansion-unit' ); ?> (Person)</option>
 			</select>
-			<p class="discription">
+			<p class="description" id="author_type_description">
 				<?php esc_html_e( 'Select Person if the author is an individual and Organization if the author is an organization.', 'vk-all-in-one-expansion-unit' ); ?>
 			</p>
 		</td>
 	</tr>
 	<tr>
-		<th><label for='author_name'>name</label></th>
+		<th scope="row"><label for='author_name'><?php esc_html_e( 'Name (name)', 'vk-all-in-one-expansion-unit' ); ?></label></th>
 		<td>
-			<label><input id='author_name' type='text' name='author_name'
-					value='<?php echo esc_attr( $author_name ); ?>' /></label>
-			<p class="discription">
+			<input class='regular-text' id='author_name' aria-describedby='author_name_description' type='text' name='author_name'
+					value='<?php echo esc_attr( $author_name ); ?>' />
+			<p class="description" id="author_name_description">
 				<?php esc_html_e( 'If not entered, the display name on the blog will be used.', 'vk-all-in-one-expansion-unit' ); ?>
 			</p>
 		</td>
 	</tr>
 	<tr>
-		<th><label for='author_url'>url</label></th>
+		<th scope="row"><?php esc_html_e( 'Profile text (description)', 'vk-all-in-one-expansion-unit' ); ?></th>
+		<td><p class="description"><?php esc_html_e( 'The text entered in "Biographical Info" on this screen is output when "Person" is selected as the type.', 'vk-all-in-one-expansion-unit' ); ?></p><a href="#description"><?php esc_html_e( 'Go to the "Biographical Info" field', 'vk-all-in-one-expansion-unit' ); ?></a></td>
+	</tr>
+	<tr>
+		<th scope="row"><label for="veu_author_image_url"><?php esc_html_e( 'Author image (image)', 'vk-all-in-one-expansion-unit' ); ?></label></th>
 		<td>
-			<label><input id='author_url' type='url' name='author_url'
-					value='<?php echo esc_attr( $author_url ); ?>' /></label>
-			<p class="discription">
+		<?php $value = get_user_meta( $user_id, 'veu_author_image_url', true ); ?>
+			<input class="regular-text" type="text" inputmode="url" id="veu_author_image_url" name="veu_author_image_url" aria-describedby="veu_author_image_url_description" value="<?php echo esc_attr( is_string( $value ) ? $value : '' ); ?>">
+		<?php
+		if ( current_user_can( 'upload_files' ) ) :
+			?>
+			<button type="button" class="button hide-if-no-js veu-author-select-image"><?php esc_html_e( 'Select from Media Library', 'vk-all-in-one-expansion-unit' ); ?></button><?php endif; ?>
+			<p><img id="veu-author-image-preview" src="<?php echo esc_url( is_string( $value ) ? $value : '' ); ?>" alt="<?php esc_attr_e( 'Author image preview', 'vk-all-in-one-expansion-unit' ); ?>" width="150" <?php echo empty( $value ) ? 'hidden' : ''; ?>></p>
+			<p class="description" id="veu_author_image_url_description"><?php esc_html_e( 'Enter the URL of the author\'s photo (or logo for an organization), or select one from the media library.', 'vk-all-in-one-expansion-unit' ); ?></p>
+		</td>
+	</tr>
+	<tr>
+		<th scope="row"><label for="veu_author_knows_about"><?php esc_html_e( 'Areas of expertise (knowsAbout)', 'vk-all-in-one-expansion-unit' ); ?></label></th>
+		<td>
+		<?php $value = get_user_meta( $user_id, 'veu_author_knows_about', true ); ?>
+			<textarea class="regular-text" rows="4" id="veu_author_knows_about" name="veu_author_knows_about" aria-describedby="veu_author_knows_about_description"><?php echo esc_textarea( is_array( $value ) ? implode( "\n", array_filter( $value, 'is_string' ) ) : '' ); ?></textarea><p class="description" id="veu_author_knows_about_description"><?php esc_html_e( 'Enter the topics the author is knowledgeable about, one per line.', 'vk-all-in-one-expansion-unit' ); ?> <?php esc_html_e( 'Example: WordPress', 'vk-all-in-one-expansion-unit' ); ?></p>
+		</td>
+	</tr>
+	<tr>
+		<th scope="row"><label for="veu_author_job_title"><?php esc_html_e( 'Job title (jobTitle)', 'vk-all-in-one-expansion-unit' ); ?></label></th>
+		<td>
+		<?php $value = get_user_meta( $user_id, 'veu_author_job_title', true ); ?>
+			<input class="regular-text" type="text" id="veu_author_job_title" name="veu_author_job_title" aria-describedby="veu_author_job_title_description" value="<?php echo esc_attr( is_string( $value ) ? $value : '' ); ?>"><p class="description" id="veu_author_job_title_description"><?php esc_html_e( 'Enter the author\'s position or qualification, such as "Editor-in-Chief" or "Tax Accountant".', 'vk-all-in-one-expansion-unit' ); ?> <?php esc_html_e( 'It is output when "Person" is selected as the type.', 'vk-all-in-one-expansion-unit' ); ?></p>
+		</td>
+	</tr>
+	<tr>
+		<th scope="row"><label for='author_url'><?php esc_html_e( 'Profile page URL (url)', 'vk-all-in-one-expansion-unit' ); ?></label></th>
+		<td>
+			<input class='regular-text' id='author_url' aria-describedby='author_url_description' type='url' name='author_url'
+					value='<?php echo esc_attr( $author_url ); ?>' />
+			<p class="description" id="author_url_description">
 				<?php esc_html_e( 'Enter the URL of this user\'s profile page.', 'vk-all-in-one-expansion-unit' ); ?><br />
 				<?php esc_html_e( 'If not entered', 'vk-all-in-one-expansion-unit' ); ?><br />
 				<?php esc_html_e( 'If @type is individual', 'vk-all-in-one-expansion-unit' ); ?> :
@@ -316,12 +470,11 @@ class VK_Article_Srtuctured_Data {
 		</td>
 	</tr>
 	<tr>
-		<th><label for='author_sameAs'>sameAs</label></th>
+		<th scope="row"><label for='author_sameAs'><?php esc_html_e( 'URLs of social media, etc. (sameAs)', 'vk-all-in-one-expansion-unit' ); ?></label></th>
 		<td>
-			<label><input id='author_sameAs' type='url' name='author_sameAs'
-					value='<?php echo esc_attr( $author_sameAs ); ?>' /></label>
-			<p class="discription">
-				<?php esc_html_e( 'Specify the profile URL of SNS, Wikipedia, etc.', 'vk-all-in-one-expansion-unit' ); ?></p>
+			<textarea spellcheck='false' rows='5' class='regular-text' id='author_sameAs' aria-describedby='author_sameAs_description' name='author_sameAs'><?php echo esc_textarea( $author_sameAs ); ?></textarea>
+			<p class="description" id="author_sameAs_description">
+				<?php esc_html_e( 'Specify the profile URL of SNS, Wikipedia, etc.', 'vk-all-in-one-expansion-unit' ); ?><br><?php esc_html_e( 'Enter one URL per line, starting with https://.', 'vk-all-in-one-expansion-unit' ); ?></p>
 		</td>
 	</tr>
 </table>
@@ -388,20 +541,7 @@ class VK_Article_Srtuctured_Data {
 				$old_user_data->author_url
 			);
 		}
-		if ( isset( $_POST['author_sameAs'] ) && is_string( $_POST['author_sameAs'] ) ) {
-			// UI（add_user_meta_structure_data_ui()）は type='url' の単一入力欄で、出力側 get_author_array() も
-			// 単一の URL 文字列として sameAs にそのまま出力するため、esc_url_raw() で URL としてサニタイズする（author_url と同じ扱い）。
-			// The UI (add_user_meta_structure_data_ui()) is a single type='url' input field, and get_author_array()
-			// also outputs it as a single URL string in sameAs, so sanitize it as a URL with esc_url_raw() (same handling as author_url).
-			$author_sameas_trimmed = trim( wp_unslash( $_POST['author_sameAs'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- 中間値であり保存・出力に使わない。trim() を先に適用するための処理で、直後に esc_url_raw() を通す（author_url と同じ理由）。
-			self::update_author_url_meta(
-				$user_id,
-				'author_sameAs',
-				esc_url_raw( $author_sameas_trimmed ),
-				$author_sameas_trimmed,
-				$old_user_data->author_sameAs
-			);
-		}
+		self::save_author_details( $user_id );
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 	}
 
@@ -707,7 +847,30 @@ class VK_Article_Srtuctured_Data {
 		}
 		$author_array['url'] = $author_url;
 		if ( is_string( $author_sameAs ) && '' !== $author_sameAs ) {
-			$author_array['sameAs'] = $author_sameAs;
+			$extra = get_user_meta( $author_id, 'veu_author_same_as_extra', true );
+			$urls  = array( $author_sameAs );
+			if ( is_array( $extra ) ) {
+				$urls = array_values( array_unique( array_merge( $urls, array_filter( $extra, 'is_string' ) ) ) );
+			}
+			$author_array['sameAs'] = count( $urls ) > 1 ? $urls : $author_sameAs;
+		}
+
+		foreach ( array(
+			'image'       => 'veu_author_image_url',
+			'knowsAbout'  => 'veu_author_knows_about',
+			'jobTitle'    => 'veu_author_job_title',
+			'description' => 'description',
+		) as $property => $key ) {
+			if ( in_array( $property, array( 'jobTitle', 'description' ), true ) && 'person' !== $author_type ) {
+				continue;
+			}
+			$value = get_user_meta( $author_id, $key, true );
+			if ( 'description' === $property && is_string( $value ) ) {
+				$value = wp_strip_all_tags( $value );
+			}
+			if ( ( is_string( $value ) && '' !== $value ) || ( 'knowsAbout' === $property && is_array( $value ) && $value ) ) {
+				$author_array[ $property ] = $value;
+			}
 		}
 
 		return $author_array;
