@@ -34,9 +34,12 @@ test( 'Author fields keep notices and image controls within the viewport', async
 	try {
 		await sameAs.fill( 'x'.repeat( 200 ) );
 		await page.locator( '#submit' ).click();
-		await expect( page.locator( '.notice-warning' ) ).toContainText(
-			'x'.repeat( 200 )
-		);
+		// Exclude core update nags and unrelated plugin notices.
+		// 本体の更新案内と他プラグインの通知を除外する。
+		const notice = page
+			.locator( '.notice-warning:not(.update-nag)' )
+			.filter( { hasText: 'sameAs' } );
+		await expect( notice ).toContainText( 'x'.repeat( 200 ) );
 		for ( const width of [ 375, 1280 ] ) {
 			await page.setViewportSize( { width, height: 900 } );
 			expect(
