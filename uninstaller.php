@@ -16,6 +16,7 @@ if ( empty( $vkExUnit_options['delete_options_at_deactivate'] ) ) {
 	return; }
 
 $delete_options = array(
+	'vkExUnit_ai_crawler_robots',
 	'vkExUnit_common_options',
 	'vkExUnit_cta_settings',
 	'vkExUnit_css_customize',

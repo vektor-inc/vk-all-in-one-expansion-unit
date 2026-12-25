@@ -122,8 +122,9 @@ class VeuGetCommonOptionsDefaultTest extends WP_UnitTestCase {
 		);
 
 		foreach ( $test_array as $key => $test_value ) {
-			$return  = veu_get_common_options_default( $test_value['is_block_theme'] );
-			$correct = $test_value['correct'];
+			$return                              = veu_get_common_options_default( $test_value['is_block_theme'] );
+			$correct                             = $test_value['correct'];
+			$correct['active_ai_crawler_robots'] = true;
 
 			// 7.2 未満では項目が無いので、初期値のキーも無い。
 			// Before WordPress 7.2 the option is absent, so the default key is absent too.

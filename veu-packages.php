@@ -103,6 +103,21 @@ function veu_get_packages( $is_block_theme = null ) {
 		'include'     => 'noindex/noindex.php',
 	);
 
+	$required_packages[] = array(
+		'name'        => 'ai_crawler_robots',
+		'title'       => __( 'AI crawler blocking', 'vk-all-in-one-expansion-unit' ),
+		'description' => __( 'Choose which AI crawlers to block.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'The rules are added to robots.txt.', 'vk-all-in-one-expansion-unit' ),
+		'default'     => true,
+		'include'     => 'ai-crawler-robots/ai-crawler-robots.php',
+		'attr'        => array(
+			array(
+				'name'        => __( 'Setting', 'vk-all-in-one-expansion-unit' ),
+				'url'         => admin_url( 'admin.php?page=vkExUnit_main_setting#vkExUnit_ai_crawler_robots' ),
+				'enable_only' => 1,
+			),
+		),
+	);
+
 	/**
 	 * Structured data - WebSite
 	 */

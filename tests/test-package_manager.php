@@ -26,6 +26,10 @@ class PackageManagerTest extends WP_UnitTestCase {
 		$test_array = array(
 			// どちらも未定義の場合（既存ユーザー）
 			array(
+				'name'    => 'ai_crawler_robots',
+				'correct' => true,
+			),
+			array(
 				'name'    => 'metaDescription',
 				'correct' => true,
 			),

@@ -90,6 +90,7 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
+[ New Feature ] Added per-crawler AI blocking rules for robots.txt.
 [ New Feature ] Added author images, areas of expertise, job titles and multiple social URLs to Article structured data.
 [ Spec Change ] Authors already set to Person now automatically output Biographical Info in structured data. Profile fields have been reordered, moving profile and social URLs below the author details.
 
