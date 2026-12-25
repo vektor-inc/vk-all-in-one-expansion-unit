@@ -4,7 +4,7 @@
  */
 import {
 	registerBlockType,
-	unstable__bootstrapServerSideBlockDefinitions, // eslint-disable-line camelcase
+	unstable__bootstrapServerSideBlockDefinitions,
 } from '@wordpress/blocks';
 // import React
 import { ReactComponent as Icon } from './icon.svg';

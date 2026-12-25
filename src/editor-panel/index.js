@@ -336,7 +336,7 @@ const VeuSidebarInner = ( { postType } ) => {
 						help={
 							i18n.headTitleHelp
 								? i18n.headTitleHelp +
-								  ( i18n.headTitleHelp2
+									( i18n.headTitleHelp2
 										? ' ' + i18n.headTitleHelp2
 										: '' )
 								: undefined
@@ -520,9 +520,9 @@ const VeuSidebarInner = ( { postType } ) => {
 										>
 											{ ctaImg
 												? ctaI18n.changeImage ||
-												  'Change image'
+													'Change image'
 												: ctaI18n.addImage ||
-												  'Add image' }
+													'Add image' }
 										</Button>
 										{ ctaImg > 0 && (
 											<Button
