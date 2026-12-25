@@ -28,7 +28,9 @@ class VK_Article_Srtuctured_Data {
 		add_action( 'edit_user_profile', array( __CLASS__, 'add_user_meta_structure_data_ui' ) );
 		add_action( 'profile_update', array( __CLASS__, 'update_author_structure_data' ), 10, 2 );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_author_media' ) );
-		add_action( 'admin_notices', array( __CLASS__, 'author_save_notice' ) );
+		foreach ( array( 'admin_notices', 'network_admin_notices', 'user_admin_notices' ) as $hook ) {
+			add_action( $hook, array( __CLASS__, 'author_save_notice' ) );
+		}
 		add_action( 'wp_head', array( __CLASS__, 'the_article_structure_data' ), 9999 );
 		add_action( 'veu_package_init', array( __CLASS__, 'register_setting' ) );
 	}
@@ -314,7 +316,8 @@ class VK_Article_Srtuctured_Data {
 				continue;
 			}
 			// 行番号は入力時の位置を維持する。 Keep original line numbers.
-			$values = array();
+			$values       = array();
+			$field_errors = array();
 			foreach ( 'veu_author_image_url' === $key ? array( $input ) : preg_split( '/\r\n|\r|\n/', $input ) as $line => $value ) {
 				$value = trim( $value );
 				if ( '' === $value ) {
@@ -328,10 +331,18 @@ class VK_Article_Srtuctured_Data {
 				if ( '' !== $clean ) {
 					$values[] = $clean;
 				} elseif ( 'veu_author_knows_about' !== $key ) {
-					$errors[] = array( $key, $line + 1 );
+					if ( count( $field_errors ) < 20 ) {
+						$field_errors[] = array( $key, $line + 1, mb_substr( $value, 0, 200, 'UTF-8' ) );
+					}
 				}
 			}
-			$values = array_values( array_unique( $values ) );
+			$values   = array_values( array_unique( $values ) );
+			$previous = get_user_meta( $user_id, $key, true );
+			$retained = ! $values && is_string( $previous ) && '' !== $previous;
+			foreach ( $field_errors as $error ) {
+				$error[]  = $retained;
+				$errors[] = $error;
+			}
 			if ( 'author_sameAs' === $key ) {
 				if ( $values || '' === trim( $input ) ) {
 					$first = $values ? array_shift( $values ) : '';
@@ -356,7 +367,7 @@ class VK_Article_Srtuctured_Data {
 	 */
 	public static function author_save_notice() {
 		$screen = get_current_screen();
-		if ( ! $screen || ! in_array( $screen->base, array( 'profile', 'user-edit' ), true ) ) {
+		if ( ! $screen || ! in_array( $screen->base, array( 'profile', 'user-edit', 'profile-network', 'user-edit-network', 'profile-user', 'user-edit-user' ), true ) ) {
 			return;
 		}
 		global $user_id;
@@ -370,8 +381,17 @@ class VK_Article_Srtuctured_Data {
 		echo '<div class="notice notice-warning"><p>';
 		foreach ( $errors as $error ) {
 			$label = 'author_sameAs' === $error[0] ? __( 'URLs of social media, etc. (sameAs)', 'vk-all-in-one-expansion-unit' ) : __( 'Author image (image)', 'vk-all-in-one-expansion-unit' );
-			/* translators: 1: Field label, 2: Line number. */
-			echo esc_html( sprintf( __( '%1$s: line %2$d was not saved because it is not a valid HTTP(S) URL.', 'vk-all-in-one-expansion-unit' ), $label, $error[1] ) ) . '<br>';
+			if ( 'author_sameAs' === $error[0] ) {
+				/* translators: 1: Field label, 2: Submitted line number, 3: Rejected input. */
+				$message = sprintf( __( '%1$s: submitted line %2$d (%3$s) was not saved because it is not a valid HTTP(S) URL.', 'vk-all-in-one-expansion-unit' ), $label, $error[1], $error[2] );
+			} else {
+				/* translators: 1: Field label, 2: Rejected input. */
+				$message = sprintf( __( '%1$s: %2$s was not saved because it is not a valid HTTP(S) URL.', 'vk-all-in-one-expansion-unit' ), $label, $error[2] );
+			}
+			echo esc_html( $message ) . '<br>';
+			if ( $error[3] ) {
+				echo esc_html__( 'The previously saved value was retained.', 'vk-all-in-one-expansion-unit' ) . '<br>';
+			}
 		}
 		echo '</p></div>';
 	}
@@ -430,13 +450,19 @@ class VK_Article_Srtuctured_Data {
 		<th scope="row"><label for="veu_author_image_url"><?php esc_html_e( 'Author image (image)', 'vk-all-in-one-expansion-unit' ); ?></label></th>
 		<td>
 		<?php $value = get_user_meta( $user_id, 'veu_author_image_url', true ); ?>
+			<p><img id="veu-author-image-preview" src="<?php echo esc_url( is_string( $value ) ? $value : '' ); ?>" alt="<?php esc_attr_e( 'Author image preview', 'vk-all-in-one-expansion-unit' ); ?>" width="150" <?php echo empty( $value ) ? 'hidden' : ''; ?>></p>
 			<input class="regular-text" type="text" inputmode="url" id="veu_author_image_url" name="veu_author_image_url" aria-describedby="veu_author_image_url_description" value="<?php echo esc_attr( is_string( $value ) ? $value : '' ); ?>">
 		<?php
 		if ( current_user_can( 'upload_files' ) ) :
 			?>
 			<button type="button" class="button hide-if-no-js veu-author-select-image"><?php esc_html_e( 'Select from Media Library', 'vk-all-in-one-expansion-unit' ); ?></button><?php endif; ?>
-			<p><img id="veu-author-image-preview" src="<?php echo esc_url( is_string( $value ) ? $value : '' ); ?>" alt="<?php esc_attr_e( 'Author image preview', 'vk-all-in-one-expansion-unit' ); ?>" width="150" <?php echo empty( $value ) ? 'hidden' : ''; ?>></p>
-			<p class="description" id="veu_author_image_url_description"><?php esc_html_e( 'Enter the URL of the author\'s photo (or logo for an organization), or select one from the media library.', 'vk-all-in-one-expansion-unit' ); ?></p>
+			<p class="description" id="veu_author_image_url_description"><?php esc_html_e( 'Enter the URL of the author\'s photo (or logo for an organization).', 'vk-all-in-one-expansion-unit' ); ?>
+			<?php
+			if ( current_user_can( 'upload_files' ) ) {
+				esc_html_e( 'You can also select one from the media library.', 'vk-all-in-one-expansion-unit' );
+			}
+			?>
+			</p>
 		</td>
 	</tr>
 	<tr>
@@ -867,6 +893,15 @@ class VK_Article_Srtuctured_Data {
 			$value = get_user_meta( $author_id, $key, true );
 			if ( 'description' === $property && is_string( $value ) ) {
 				$value = wp_strip_all_tags( $value );
+			}
+			// タグ除去後に文字参照を戻す。 Decode entities after stripping tags.
+			if ( in_array( $property, array( 'description', 'jobTitle', 'knowsAbout' ), true ) ) {
+				$value = is_array( $value ) ? array_map(
+					static function ( $item ) {
+						return is_string( $item ) ? html_entity_decode( $item, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : $item;
+					},
+					$value
+				) : ( is_string( $value ) ? html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) : $value );
 			}
 			if ( ( is_string( $value ) && '' !== $value ) || ( 'knowsAbout' === $property && is_array( $value ) && $value ) ) {
 				$author_array[ $property ] = $value;
