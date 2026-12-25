@@ -134,19 +134,25 @@ function veu_ai_crawler_robots_output( $output ) {
 		return $output; }
 	// Avoid joining blocking rules to an unfinished group.
 	// 未完のグループに拒否指定が連結されることを防ぐ.
-	$lines    = preg_split( '/\r\n|\r|\n/', $output );
-	$last     = '';
-	$existing = array();
+	$lines      = preg_split( '/\r\n|\r|\n/', $output );
+	$unfinished = false;
+	$existing   = array();
 	foreach ( $lines as $line ) {
 		$line = trim( preg_replace( '/#.*$/', '', $line ) );
 		if ( '' === $line ) {
 			continue; }
-		$last = $line;
+		// Only Allow / Disallow ends a group; Sitemap and Crawl-delay do not.
+		// Sitemap や Crawl-delay で未完グループを完了扱いにしない.
+		if ( preg_match( '/^User-agent\s*:/i', $line ) ) {
+			$unfinished = true;
+		} elseif ( preg_match( '/^(Allow|Disallow)\s*:/i', $line ) ) {
+			$unfinished = false;
+		}
 		if ( preg_match( '/^User-agent\s*:\s*(\S+)\s*$/i', $line, $match ) ) {
 			$existing[] = strtolower( $match[1] );
 		}
 	}
-	if ( preg_match( '/^User-agent\s*:/i', $last ) ) {
+	if ( $unfinished ) {
 		return $output; }
 	$rules = '';
 	foreach ( veu_ai_crawler_robots_agents() as $key => $agent ) {
@@ -217,10 +223,19 @@ function veu_ai_crawler_robots_admin() {
 			echo '<p><label><input type="checkbox" name="vkExUnit_ai_crawler_robots[' . esc_attr( $key ) . ']" value="1" ' . checked( isset( $options[ $key ] ), true, false ) . ' aria-describedby="ai-crawler-' . esc_attr( $key ) . '"> ';
 			$description = esc_html( $agent['description'] );
 			if ( $agent['search_console_link'] ) {
-				$description = str_replace( 'Search Console', '<a href="https://search.google.com/search-console">Search Console</a>', $description );
+				$description = str_replace( 'Search Console', '<a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer">Search Console</a>', $description );
 			}
 			/* translators: %s: Crawler name. */
-			echo esc_html( sprintf( __( 'Block %s', 'vk-all-in-one-expansion-unit' ), $agent['label'] ) ) . '</label><br><span class="description" id="ai-crawler-' . esc_attr( $key ) . '">' . wp_kses( $description, array( 'a' => array( 'href' => array() ) ) ) . '</span></p>';
+			echo esc_html( sprintf( __( 'Block %s', 'vk-all-in-one-expansion-unit' ), $agent['label'] ) ) . '</label><br><span class="description" id="ai-crawler-' . esc_attr( $key ) . '">' . wp_kses(
+				$description,
+				array(
+					'a' => array(
+						'href'   => array(),
+						'target' => array(),
+						'rel'    => array(),
+					),
+				)
+			) . '</span></p>';
 		}
 		if ( 'training' === $purpose ) {
 			echo '<p>' . esc_html( __( 'Blocking asks that your site\'s content not be used for AI training from now on.', 'vk-all-in-one-expansion-unit' ) ) . ' ' . esc_html( __( 'Content already collected cannot be withdrawn.', 'vk-all-in-one-expansion-unit' ) ) . '</p>'; }

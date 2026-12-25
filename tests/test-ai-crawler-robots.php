@@ -51,6 +51,54 @@ class AiCrawlerRobotsTest extends WP_UnitTestCase {
 		$this->assertSame( $original, veu_ai_crawler_robots_output( $original ) );
 	}
 	/**
+	 * Verify appending rules without extending existing unfinished groups (issue #1520).
+	 * 未完グループへ拒否指定を連結しないことを確認する (issue #1520).
+	 *
+	 * @dataProvider existing_groups
+	 * @param string $input Existing robots.txt. / 既存の robots.txt.
+	 * @param bool   $append Whether rules should be appended. / 追記するか.
+	 */
+	public function test_veu_ai_crawler_robots_output( $input, $append ) {
+		update_option( 'vkExUnit_ai_crawler_robots', array( 'gptbot' => true ) );
+		$expected = $append ? $input . "\n\nUser-agent: GPTBot\nDisallow: /\n\n" : $input;
+		$this->assertSame( $expected, veu_ai_crawler_robots_output( $input ) );
+	}
+
+	/**
+	 * List inputs and expectations from the specification table.
+	 * 仕様書の表に対応する入力と期待結果を返す.
+	 *
+	 * @return array Existing content and append expectations. / 既存内容と追記の期待結果.
+	 */
+	public function existing_groups() {
+		return array(
+			'empty'                  => array( '', true ),
+			'wordpress'              => array( "User-agent: *\nDisallow: /wp-admin/\nAllow: /wp-admin/admin-ajax.php\n", true ),
+			'agent_only'             => array( 'User-agent: *', false ),
+			'crawl_delay'            => array( "User-agent: *\nCrawl-delay: 10", false ),
+			'sitemap'                => array( "User-agent: *\nSitemap: https://example.org/sitemap.xml", false ),
+			'unfinished_second'      => array( "User-agent: *\nDisallow: /private/\nUser-agent: bingbot\nCrawl-delay: 10", false ),
+			'consecutive_agents'     => array( "User-agent: *\nUser-agent: bingbot\nDisallow: /private/", true ),
+			'empty_disallow'         => array( "User-agent: *\nDisallow:", true ),
+			'allow_only'             => array( "User-agent: *\nAllow: /", true ),
+			'completed_then_sitemap' => array( "User-agent: *\nDisallow: /private/\nSitemap: https://example.org/sitemap.xml", true ),
+			'unfinished_comments'    => array( "User-agent: *\n# comment\n\nCrawl-delay: 10 # comment\n", false ),
+			'completed_comments'     => array( "User-agent: *\n# comment\n\nDisallow: # comment\n", true ),
+			'unfinished_mixed_case'  => array( "uSeR-aGeNt: *\ncRaWl-DeLaY: 10", false ),
+			'completed_mixed_case'   => array( "uSeR-aGeNt: *\ndIsAlLoW: /", true ),
+			'unfinished_whitespace'  => array( " User-agent \t: * \n Crawl-delay : 10 ", false ),
+			'completed_whitespace'   => array( " User-agent \t: * \n Allow \t: / ", true ),
+			'unfinished_crlf'        => array( "User-agent: *\r\nSitemap: https://example.org/sitemap.xml\r\n", false ),
+			'completed_crlf'         => array( "User-agent: *\r\nDisallow:\r\n", true ),
+			'unfinished_cr'          => array( "User-agent: *\rCrawl-delay: 10\r", false ),
+			'completed_cr'           => array( "User-agent: *\rAllow: /\r", true ),
+			'comment_only'           => array( "# User-agent: *\n\n", true ),
+			'unknown_directives'     => array( "User-agent: *\nNot-Allow: /\nDisallow-other: /", false ),
+			'existing_gptbot'        => array( "User-agent: gPtBoT\nAllow: /", false ),
+		);
+	}
+
+	/**
 	 * Reject invalid and duplicate filtered definitions.
 	 * フィルター入力の不正値と重複を取り除く.
 	 */
@@ -110,7 +158,16 @@ class AiCrawlerRobotsTest extends WP_UnitTestCase {
 					$this->assertStringContainsString( 'https://example.org/robots.txt" target="_blank"', $html );
 					$this->assertStringContainsString( 'Open robots.txt (new tab)', $html );
 					$this->assertStringContainsString( 'Open Settings &gt; Reading', $html );
-					$this->assertStringContainsString( 'href="https://search.google.com/search-console"', $html );
+					// Inspect attributes independently of the order added by WordPress.
+					// WordPress が付ける属性の順序に依存せず確認する.
+					$link = new WP_HTML_Tag_Processor( $html );
+					while ( $link->next_tag( 'a' ) && 'https://search.google.com/search-console' !== $link->get_attribute( 'href' ) ) {
+						continue;
+					}
+					$this->assertSame( 'https://search.google.com/search-console', $link->get_attribute( 'href' ) );
+					$this->assertSame( '_blank', $link->get_attribute( 'target' ) );
+					$this->assertContains( 'noopener', explode( ' ', $link->get_attribute( 'rel' ) ) );
+					$this->assertContains( 'noreferrer', explode( ' ', $link->get_attribute( 'rel' ) ) );
 					$this->assertStringContainsString( 'unchecked crawlers.</p><p>Blocking uses', $html );
 					$this->assertStringContainsString( 'directly to that file.</p><p>If robots.txt', $html );
 				} finally {
