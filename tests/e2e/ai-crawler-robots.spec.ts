@@ -1,6 +1,62 @@
-import { test, expect } from '@playwright/test';
+import { test as base, expect } from '@playwright/test';
+import { runWpCli } from './utils/wp-cli';
 import { login } from './utils/auth';
 import { saveAdminSettings } from './utils/admin-settings';
+
+// パーマリンクの準備に失敗した場合も、DB と実ファイルをそれぞれ復元する。
+const test = base.extend< { robotsPermalinks: void } >( {
+	robotsPermalinks: [
+		async ( {}, use ) => {
+			const original = JSON.parse(
+				runWpCli( [
+					'eval',
+					`
+			echo json_encode( array(
+				'permalink' => get_option( 'permalink_structure', null ),
+				'htaccess' => file_exists( ABSPATH . '.htaccess' ) ? base64_encode( file_get_contents( ABSPATH . '.htaccess' ) ) : null,
+			) );
+		`,
+				] )
+			);
+			try {
+				runWpCli( [
+					'rewrite',
+					'structure',
+					'/%postname%/',
+					'--hard',
+				] );
+				await use();
+			} finally {
+				try {
+					if ( original.permalink === null ) {
+						runWpCli( [
+							'option',
+							'delete',
+							'permalink_structure',
+						] );
+					} else {
+						runWpCli( [
+							'option',
+							'update',
+							'permalink_structure',
+							original.permalink,
+						] );
+					}
+					runWpCli( [ 'rewrite', 'flush' ] );
+				} finally {
+					const content = original.htaccess;
+					runWpCli( [
+						'eval',
+						content === null
+							? "if ( file_exists( ABSPATH . '.htaccess' ) && ! unlink( ABSPATH . '.htaccess' ) ) { throw new Exception( 'Cannot remove .htaccess' ); }"
+							: `if ( false === file_put_contents( ABSPATH . '.htaccess', base64_decode( '${ content }' ) ) ) { throw new Exception( 'Cannot restore .htaccess' ); }`,
+					] );
+				}
+			}
+		},
+		{ auto: true },
+	],
+} );
 
 test( 'AI crawler blocking is added and removed through settings', async ( {
 	page,
@@ -15,8 +71,13 @@ test( 'AI crawler blocking is added and removed through settings', async ( {
 	const original = await checkboxes.evaluateAll( ( inputs ) =>
 		inputs.map( ( input ) => ( input as HTMLInputElement ).checked )
 	);
-	const robots = () =>
-		request.get( '/robots.txt' ).then( ( response ) => response.text() );
+	const robots = async () => {
+		const response = await request.get( '/robots.txt' );
+		expect( response.status() ).toBe( 200 );
+		const content = await response.text();
+		expect( content ).toMatch( /^User-agent: \*\r?$/m );
+		return content;
+	};
 	try {
 		for ( const checkbox of await checkboxes.all() ) {
 			await checkbox.uncheck();
