@@ -90,7 +90,7 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
-* [ Bug Fix ] Fixed posts being saved when clicking Open all or Close all in the ExUnit card in the Classic Editor.
+[ Bug Fix ] Fixed posts being saved when clicking Open all or Close all in the ExUnit card in the Classic Editor.
 
 = 9.126.5 =
 [ Security Fix ] Hardened the Post Type Manager, the CTA block and the Page widget.
