@@ -208,7 +208,7 @@ function veu_ai_crawler_robots_admin() {
 		'other'    => __( 'Other', 'vk-all-in-one-expansion-unit' ),
 	);
 	$agents = veu_ai_crawler_robots_agents();
-	echo '<table class="form-table" role="presentation">';
+	echo '<table class="form-table veu-ai-crawler-table" role="presentation">';
 	foreach ( $groups as $purpose => $label ) {
 		$members = array_filter(
 			$agents,

@@ -152,6 +152,8 @@ class AiCrawlerRobotsTest extends WP_UnitTestCase {
 					ob_start();
 					veu_ai_crawler_robots_admin();
 					$html = ob_get_clean();
+					// Keep the responsive spacing scoped to this settings table (#1520).
+					$this->assertStringContainsString( 'class="form-table veu-ai-crawler-table"', $html );
 					$this->assertSame( $subdirectory, (bool) strpos( $html, 'Your public site URL is in a subdirectory' ) );
 					$this->assertSame( ! $subdirectory && '' === $permalinks, (bool) strpos( $html, 'With plain permalinks' ) );
 					$this->assertStringNotContainsString( 'disabled', $html );

@@ -362,3 +362,10 @@
         margin-bottom: 12px;
     }
 }
+
+@media screen and (max-width: 782px) {
+    // Keep separate information groups farther apart than their contents.
+    .form-table.veu-ai-crawler-table th {
+        padding-top: 20px;
+    }
+}
