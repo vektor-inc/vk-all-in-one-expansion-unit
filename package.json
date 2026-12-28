@@ -24,7 +24,7 @@
 		"gulp-replace": "^1.1.4",
 		"gulp-sass": "^5.1.0",
 		"gulp-uglify": "^3.0.2",
-		"npm-check-updates": "^17.0.3",
+		"npm-check-updates": "^23.1.0",
 		"po2json": "^1.0.0-beta-3",
 		"run-sequence": "^2.2.1",
 		"sass": "^1.104.0",
