@@ -615,6 +615,256 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Changes made while waiting for the lock are used for the check and the validation.
+	 * ロックを待つ間の変更が、権限の確認と検証に反映される。
+	 */
+	public function test_veu_execute_update_post_settings_changed_during_lock_wait() {
+		$test_cases = array(
+			'編集権限が取り消された'       => array( 'role_db', 'veu_post_settings_forbidden', '' ),
+			'Connector の許可が外れた' => array( 'meta_db', 'stub_denied_draft', '' ),
+			'下書きから公開された'        => array( 'publish_db', 'stub_denied_live', '' ),
+			'投稿タイプが変わった'        => array( 'type_db', 'veu_invalid_post_settings', 'sitemap_hide' ),
+			'機能が無効になった'         => array( 'feature_db', 'veu_invalid_post_settings', '_vk_print_noindex' ),
+			'CTA が非公開になった'      => array( 'cta_db', 'veu_invalid_post_settings', 'vkexunit_cta_each_option' ),
+			'投稿ページに指定された'       => array( 'posts_page_db', 'veu_invalid_post_settings', 'veu_head_title' ),
+		);
+
+		// GET_LOCK のクエリが流れる時点で、キャッシュを古いまま残して DB だけを変える。
+		// Change only the database when the GET_LOCK query runs, leaving the caches old.
+		$change  = null;
+		$post_id = 0;
+		$cta_id  = 0;
+		add_filter(
+			'query',
+			function ( $query ) use ( &$change, &$post_id, &$cta_id ) {
+				if ( $change && false !== strpos( $query, 'GET_LOCK' ) ) {
+					$type   = $change;
+					$change = null;
+					$this->change_database( $type, $post_id, $cta_id );
+				}
+				return $query;
+			}
+		);
+		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		foreach ( $test_cases as $name => $case ) {
+			$this->reset_state();
+			$this->set_features( array() );
+			update_option( 'show_on_front', 'posts' );
+			update_option( 'page_for_posts', 0 );
+			$post_id = $this->create_post(
+				array(
+					'post_type'   => 'page',
+					'post_status' => 'draft',
+				)
+			);
+			$cta_id  = $this->create_post( array( 'post_type' => 'cta' ) );
+			if ( 'publish_db' === $case[0] ) {
+				update_user_meta( get_current_user_id(), 'vk_ai_connector_core_ai_permissions_' . get_current_blog_id(), array( 'allowed' => array( 'draft' ) ) );
+			}
+			// 変更前の状態をキャッシュに読み込んでおく。
+			// Load the state before the change into the caches.
+			$this->assertNotWPError( $this->get_settings( $post_id ), $name );
+
+			$settings = array(
+				'veu_head_title'           => array( 'title' => 'x' ),
+				'sitemap_hide'             => true,
+				'_vk_print_noindex'        => true,
+				'vkexunit_cta_each_option' => (string) $cta_id,
+			);
+			$change   = $case[0];
+			$result   = $this->update_settings( $post_id, $settings );
+
+			$this->assertNull( $change, $name );
+			$this->assertSame( $case[1], is_wp_error( $result ) ? $result->get_error_code() : 'saved', $name );
+			if ( $case[2] ) {
+				$this->assertArrayHasKey( $case[2], $result->get_error_data()['errors'], $name );
+			}
+			wp_cache_delete( $post_id, 'post_meta' );
+			foreach ( array_keys( $settings ) as $key ) {
+				$this->assertSame( '', get_post_meta( $post_id, $key, true ), $name . ' ' . $key );
+			}
+			$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT IS_FREE_LOCK( %s )', veu_get_head_title_lock_name( $post_id ) ) ), $name );
+		}
+		$other->close();
+	}
+
+	/**
+	 * Change the database only, leaving the caches old.
+	 * キャッシュを古いまま残して、DB だけを変える。
+	 *
+	 * @param string $change  変更の種類.
+	 * @param int    $post_id 投稿ID.
+	 * @param int    $cta_id  CTA の ID.
+	 */
+	private function change_database( $change, $post_id, $cta_id ) {
+		global $wpdb;
+		// phpcs:disable WordPress.DB -- Change the values without clearing the caches, like another process.
+		switch ( $change ) {
+			case 'publish_db':
+				$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $post_id ) );
+				break;
+			case 'type_db':
+				$wpdb->update( $wpdb->posts, array( 'post_type' => 'post' ), array( 'ID' => $post_id ) );
+				break;
+			case 'cta_db':
+				$wpdb->update( $wpdb->posts, array( 'post_status' => 'private' ), array( 'ID' => $cta_id ) );
+				break;
+			case 'feature_db':
+				$options                   = get_option( 'vkExUnit_common_options' );
+				$options['active_noindex'] = false;
+				$wpdb->update( $wpdb->options, array( 'option_value' => maybe_serialize( $options ) ), array( 'option_name' => 'vkExUnit_common_options' ) );
+				break;
+			case 'posts_page_db':
+				$wpdb->update( $wpdb->options, array( 'option_value' => 'page' ), array( 'option_name' => 'show_on_front' ) );
+				$wpdb->update( $wpdb->options, array( 'option_value' => $post_id ), array( 'option_name' => 'page_for_posts' ) );
+				break;
+			default:
+				$this->change_state( $change, $post_id );
+		}
+		// phpcs:enable WordPress.DB
+	}
+
+	/**
+	 * Create a post of each kind used in the table.
+	 * 受理表の投稿の種類ごとに投稿を作る。
+	 *
+	 * @param string $kind post / page / posts_page / front_page.
+	 * @return int
+	 */
+	private function create_post_of_kind( $kind ) {
+		$post_id = $this->create_post( array( 'post_type' => 'post' === $kind ? 'post' : 'page' ) );
+		update_option( 'show_on_front', 'posts' );
+		update_option( 'page_on_front', 0 );
+		update_option( 'page_for_posts', 0 );
+		if ( 'posts_page' === $kind || 'front_page' === $kind ) {
+			update_option( 'show_on_front', 'page' );
+			update_option( 'posts_page' === $kind ? 'page_for_posts' : 'page_on_front', $post_id );
+		}
+		return $post_id;
+	}
+
+	/**
+	 * Table of settings and kinds of posts.
+	 * 項目と投稿の種類の受理表。
+	 */
+	public function test_veu_get_post_setting_unavailable_reason_by_post_kind() {
+		$cta_id = (string) $this->create_post( array( 'post_type' => 'cta' ) );
+		// 項目 => 値, 投稿, 固定ページ, 投稿ページ, 静的フロントページ.
+		$table = array(
+			'sns_share_botton_hide'       => array( true, true, true, false, true ),
+			'vkExUnit_sns_title'          => array( 'x', true, true, false, true ),
+			'_vk_print_noindex'           => array( true, true, true, false, true ),
+			'sitemap_hide'                => array( true, false, true, true, true ),
+			'vkExUnit_sitemap'            => array( true, false, true, false, true ),
+			'vkExUnit_EyeCatch_disable'   => array( true, true, true, false, true ),
+			'_veu_custom_css'             => array( 'a{}', true, true, false, true ),
+			'veu_display_promotion_alert' => array( 'hide', true, true, false, true ),
+			'_exclude_from_list_pages'    => array( true, false, true, true, true ),
+			'vkexunit_cta_each_option'    => array( $cta_id, true, true, false, true ),
+			'vkExUnit_childPageIndex'     => array( true, false, true, false, true ),
+			'vkExUnit_pageList_ancestor'  => array( true, false, true, false, true ),
+			'vkExUnit_contact_enable'     => array( true, false, true, false, true ),
+			'veu_head_title'              => array( array( 'title' => 'x' ), true, true, false, true ),
+		);
+		$this->assertSame( array(), array_diff( array_keys( veu_get_post_setting_fields() ), array_keys( $table ) ) );
+
+		foreach ( array( 'post', 'page', 'posts_page', 'front_page' ) as $index => $kind ) {
+			$post_id  = $this->create_post_of_kind( $kind );
+			$returned = (array) $this->get_settings( $post_id )['settings'];
+			foreach ( $table as $key => $row ) {
+				$available = $row[ $index + 1 ];
+				$message   = $kind . ' ' . $key;
+				$this->assertSame( $available, array_key_exists( $key, $returned ), $message );
+
+				// カスタム CSS はどの投稿でも更新できない。
+				// Custom CSS cannot be updated for any post.
+				$result = $this->update_settings( $post_id, array( $key => $row[0] ) );
+				$this->assertSame( $available && '_veu_custom_css' !== $key, ! is_wp_error( $result ), $message );
+				if ( is_wp_error( $result ) ) {
+					$this->assertSame( array( $key ), array_keys( $result->get_error_data()['errors'] ), $message );
+					$this->assertSame( '', get_post_meta( $post_id, $key, true ), $message );
+				}
+			}
+		}
+
+		// 表示設定が「最新の投稿」の場合、page_for_posts に残った固定ページは通常の固定ページ。
+		// When the front page shows the latest posts, the page left in page_for_posts is a normal page.
+		$page_id = $this->create_post_of_kind( 'page' );
+		update_option( 'page_for_posts', $page_id );
+		$this->assertNotWPError( $this->update_settings( $page_id, array( '_vk_print_noindex' => true ) ) );
+	}
+
+	/**
+	 * Table of values of the title settings.
+	 * タイトルの2項目の値の受理表。
+	 */
+	public function test_veu_get_post_setting_invalid_reason_zero_title() {
+		// 値の種類 => 値, 保存される値（null は保存できない）.
+		$table = array(
+			'空文字'         => array( '', '' ),
+			'文字列'         => array( 'x', 'x' ),
+			'0'           => array( '0', null ),
+			'前後が空白の 0'    => array( ' 0 ', null ),
+			'改行とタブで囲んだ 0' => array( "\n0\t", null ),
+			'タグで囲んだ 0'    => array( '<b>0</b>', null ),
+			'00'          => array( '00', '00' ),
+			'0.0'         => array( '0.0', '0.0' ),
+			'全角の 0'       => array( '０', '０' ),
+			'タグだけ（空になる）'  => array( '<br>', '' ),
+			'整数の 0'       => array( 0, null ),
+			'null'        => array( null, null ),
+		);
+		foreach ( array( 'post', 'page', 'posts_page', 'front_page' ) as $kind ) {
+			foreach ( array( 'vkExUnit_sns_title', 'veu_head_title' ) as $key ) {
+				foreach ( $table as $name => $row ) {
+					$post_id = $this->create_post_of_kind( $kind );
+					$value   = 'veu_head_title' === $key ? array( 'title' => $row[0] ) : $row[0];
+					$result  = $this->update_settings( $post_id, array( $key => $value ) );
+					$saved   = 'posts_page' !== $kind && null !== $row[1];
+					$message = $kind . ' ' . $key . ' ' . $name;
+					$this->assertSame( $saved, ! is_wp_error( $result ), $message );
+
+					$stored = get_post_meta( $post_id, $key, true );
+					if ( $saved ) {
+						$this->assertSame( $row[1], 'veu_head_title' === $key ? $stored['title'] : $stored, $message );
+					} else {
+						$this->assertSame( '', $stored, $message );
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * The table matches the output: what is refused is not reflected on the front end.
+	 * 受理表と出力側の一致。保存できないとした値・投稿は公開側に反映されない。
+	 */
+	public function test_veu_get_post_setting_table_matches_output() {
+		update_option( 'blog_public', '1' );
+		$test_cases = array(
+			'固定ページ'         => array( 'page', 'Custom', true ),
+			'静的フロントページ'     => array( 'front_page', 'Custom', true ),
+			'投稿ページ'         => array( 'posts_page', 'Custom', false ),
+			'固定ページでタイトルが 0' => array( 'page', '0', false ),
+		);
+		foreach ( $test_cases as $name => $case ) {
+			list( $kind, $title, $used ) = $case;
+
+			$post_id = $this->create_post_of_kind( $kind );
+			update_post_meta( $post_id, 'veu_head_title', array( 'title' => $title ) );
+			update_post_meta( $post_id, 'vkExUnit_sns_title', $title );
+			update_post_meta( $post_id, '_vk_print_noindex', 'true' );
+			$this->go_to( get_permalink( $post_id ) );
+
+			$this->assertSame( $used, vkExUnit_get_wp_head_title() === $title, $name );
+			// フロントページの SNS タイトルは投稿の設定を使わない。
+			// The SNS title of the front page does not use the setting of the post.
+			$this->assertSame( $used && 'front_page' !== $kind, veu_get_the_sns_title() === $title, $name );
+			$this->assertSame( 'posts_page' !== $kind, veu_is_noindex_print_head(), $name );
+		}
+	}
+
+	/**
 	 * Log in as a new administrator and restore the stub.
 	 * 新しい管理者でログインし、スタブを戻す。
 	 */
@@ -863,58 +1113,100 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 		// Another connection cannot take the lock while reading and writing.
 		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
 		$lock  = veu_get_head_title_lock_name( $post_id );
-		$taken = array();
+		$free  = array();
 		foreach ( array( 'get_post_metadata', 'update_post_metadata' ) as $hook ) {
-			$this->run_once_on(
+			add_filter(
 				$hook,
-				function () use ( $other, $lock, $hook, &$taken ) {
-					$taken[ $hook ] = $other->get_var( $other->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) );
-				}
+				function ( $value, $object_id, $meta_key ) use ( $other, $lock, $hook, &$free ) {
+					if ( 'veu_head_title' === $meta_key && ! isset( $free[ $hook ] ) ) {
+						$free[ $hook ] = $other->get_var( $other->prepare( 'SELECT IS_FREE_LOCK( %s )', $lock ) );
+					}
+					return $value;
+				},
+				10,
+				3
 			);
 		}
-		$this->assertTrue( veu_save_head_title_setting( $post_id, array( 'title' => 'locked' ) ) );
+		$this->assertNotWPError( $this->update_settings( $post_id, array( 'veu_head_title' => array( 'title' => 'locked' ) ) ) );
 		$this->assertSame(
 			array(
 				'get_post_metadata'    => '0',
 				'update_post_metadata' => '0',
 			),
-			$taken
+			$free
 		);
 
-		// 別の接続がロックを持っている間は保存せず、failed になる。解放後は保存できる。
-		// While another connection holds the lock, nothing is saved. It can be saved after the release.
-		$test_cases = array(
-			'別の接続がロック中' => array( 'GET_LOCK( %s, 0 )', false, 'locked' ),
-			'解放後'       => array( 'RELEASE_LOCK( %s )', true, 'after' ),
+		// 別の接続がロックを持っている間は何も保存しない。
+		// While another connection holds the lock, nothing is saved.
+		$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) ) );
+		$result = $this->update_settings(
+			$post_id,
+			array(
+				'_vk_print_noindex' => true,
+				'veu_head_title'    => array( 'title' => 'after' ),
+			)
 		);
-		foreach ( $test_cases as $name => $case ) {
-			$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT ' . $case[0], $lock ) ), $name );
-			$result = $this->update_settings( $post_id, array( 'veu_head_title' => array( 'title' => 'after' ) ) );
-			$this->assertSame( $case[1], ! is_wp_error( $result ), $name );
-			if ( ! $case[1] ) {
-				$this->assertSame( array( 'veu_head_title' ), $result->get_error_data()['failed'], $name );
-			}
-			$this->assertSame( $case[2], get_post_meta( $post_id, 'veu_head_title', true )['title'], $name );
-		}
+		$this->assertSame( 'veu_post_settings_busy', $result->get_error_code() );
+		$this->assertStringContainsString( 'try again later', $result->get_error_message() );
+		$this->assertSame( '', get_post_meta( $post_id, '_vk_print_noindex', true ) );
+		$this->assertSame( 'locked', get_post_meta( $post_id, 'veu_head_title', true )['title'] );
 
-		// 同じ値と書き込み失敗の経路でもロックを解放する。
-		// The lock is also released for the same value and for a failed write.
+		// veu_head_title を含まない更新はロックを使わない。
+		// Updates without veu_head_title do not use the lock.
+		$lock_queries = 0;
+		$counter      = function ( $query ) use ( &$lock_queries ) {
+			$lock_queries += false !== strpos( $query, 'GET_LOCK' ) ? 1 : 0;
+			return $query;
+		};
+		add_filter( 'query', $counter );
+		$this->assertNotWPError( $this->update_settings( $post_id, array( '_vk_print_noindex' => true ) ) );
+		remove_filter( 'query', $counter );
+		$this->assertSame( 0, $lock_queries );
+		$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) ) );
+
+		// 成功・検証エラー・書き込み失敗のどの経路でもロックを解放する。
+		// The lock is released on success, on a validation error and on a failed write.
 		add_filter(
 			'update_post_metadata',
-			function ( $check, $object_id, $meta_key ) {
-				return 'veu_head_title' === $meta_key ? false : $check;
+			function ( $check, $object_id, $meta_key, $meta_value ) {
+				if ( 'veu_head_title' !== $meta_key ) {
+					return $check;
+				}
+				if ( 'exception' === $meta_value['title'] ) {
+					throw new RuntimeException( 'write' );
+				}
+				return 'failure' === $meta_value['title'] ? false : $check;
 			},
 			10,
-			3
+			4
 		);
 		$test_cases = array(
-			'同じ値'    => array( 'after', true ),
-			'書き込み失敗' => array( 'failure', false ),
+			'成功'     => array( array( 'title' => 'after' ), '' ),
+			'同じ値'    => array( array( 'title' => 'after' ), '' ),
+			'検証エラー'  => array( array( 'other' => 'a' ), 'veu_invalid_post_settings' ),
+			'書き込み失敗' => array( array( 'title' => 'failure' ), 'veu_post_settings_save_failed' ),
 		);
 		foreach ( $test_cases as $name => $case ) {
-			$this->assertSame( $case[1], veu_save_head_title_setting( $post_id, array( 'title' => $case[0] ) ), $name );
+			$result = $this->update_settings( $post_id, array( 'veu_head_title' => $case[0] ) );
+			$this->assertSame( $case[1], is_wp_error( $result ) ? $result->get_error_code() : '', $name );
 			$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT IS_FREE_LOCK( %s )', $lock ) ), $name );
 		}
+
+		// 例外でも解放する。
+		// The lock is also released on an exception.
+		$message = '';
+		try {
+			veu_execute_update_post_settings(
+				array(
+					'post_id'  => $post_id,
+					'settings' => array( 'veu_head_title' => array( 'title' => 'exception' ) ),
+				)
+			);
+		} catch ( RuntimeException $e ) {
+			$message = $e->getMessage();
+		}
+		$this->assertSame( 'write', $message );
+		$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT IS_FREE_LOCK( %s )', $lock ) ) );
 		$other->close();
 	}
 }

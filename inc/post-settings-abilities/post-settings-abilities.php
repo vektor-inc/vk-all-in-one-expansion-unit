@@ -88,6 +88,7 @@ function veu_register_post_settings_abilities() {
 				array(
 					__( 'Returns the VK All in One Expansion Unit (ExUnit) settings of one post, such as noindex, the title for social media, the title tag and the CTA.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Only the settings which can be used for that post are returned.', 'vk-all-in-one-expansion-unit' ),
+					__( 'For the page set as the posts page, only sitemap_hide and _exclude_from_list_pages are returned.', 'vk-all-in-one-expansion-unit' ),
 					__( '_veu_custom_css is the custom CSS of the post, and it can only be read.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Read-only: it changes nothing.', 'vk-all-in-one-expansion-unit' ),
 				)
@@ -128,6 +129,7 @@ function veu_register_post_settings_abilities() {
 					__( 'Updates the VK All in One Expansion Unit (ExUnit) settings of one post.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Only the settings you send are changed, and the others are kept.', 'vk-all-in-one-expansion-unit' ),
 					__( 'If any value is invalid, nothing is saved and the reason for each is returned.', 'vk-all-in-one-expansion-unit' ),
+					__( 'For the page set as the posts page, only sitemap_hide and _exclude_from_list_pages can be changed.', 'vk-all-in-one-expansion-unit' ),
 					__( 'If writing to the database fails, the error lists the saved settings and the failed ones.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Changes to a published, scheduled or private post appear on the site immediately.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Custom CSS cannot be changed, and posts in the trash are refused.', 'vk-all-in-one-expansion-unit' ),
@@ -381,15 +383,17 @@ function veu_execute_get_post_settings( $input ) {
  * Run update-post-settings.
  * update-post-settings を実行する。
  *
- * All values are validated before anything is saved. The permission is checked again just before saving.
- * すべての値を検証してから保存する。保存の直前にも権限を確かめる。
+ * With veu_head_title, the lock of the post is taken first, and the check, the validation and the saving are done after that.
+ * veu_head_title を含む場合は先に投稿のロックを取り、その後で確認・検証・保存を行う。
  *
  * @param mixed $input Input of the ability.
  * @return array|WP_Error
  */
 function veu_execute_update_post_settings( $input ) {
 	$input = veu_normalize_post_settings_input( $input );
-	$post  = veu_get_permitted_post_for_settings( (int) $input['post_id'], true );
+	// 権限の無い利用者にロックを取らせないため、先に確かめる。
+	// Check first, so that users without the permission cannot take the lock.
+	$post = veu_get_permitted_post_for_settings( (int) $input['post_id'], true );
 	if ( is_wp_error( $post ) ) {
 		return $post;
 	}
@@ -403,6 +407,48 @@ function veu_execute_update_post_settings( $input ) {
 		);
 	}
 
+	// veu_head_title を含まない更新は待ち時間が無いので、そのまま進める。
+	// Without veu_head_title there is nothing to wait for.
+	if ( ! array_key_exists( 'veu_head_title', $settings ) ) {
+		return veu_validate_and_save_post_settings( $post, $settings );
+	}
+
+	$post_id = $post->ID;
+	if ( ! veu_acquire_head_title_lock( $post_id ) ) {
+		return new WP_Error(
+			'veu_post_settings_busy',
+			__( 'Nothing was saved.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'The settings of this post could not be locked for saving, so try again later.', 'vk-all-in-one-expansion-unit' ),
+			array( 'status' => 409 )
+		);
+	}
+	try {
+		// ロックを待つ間の変更を反映するため、読み込み済みのオプションと投稿を読み直す。
+		// Read the loaded options and the post again, to use the changes made while waiting.
+		foreach ( array( 'alloptions', 'notoptions', 'vkExUnit_common_options', 'show_on_front', 'page_for_posts' ) as $option ) {
+			wp_cache_delete( $option, 'options' );
+		}
+		$post = veu_get_permitted_post_for_settings( $post_id, true );
+		return is_wp_error( $post ) ? $post : veu_validate_and_save_post_settings( $post, $settings );
+	} finally {
+		veu_release_head_title_lock( $post_id );
+	}
+}
+
+/**
+ * Validate all settings, and save them only when all of them are valid.
+ * すべての項目を検証し、すべて問題ない場合だけ保存する。
+ *
+ * The permission is checked again just before saving.
+ * 保存の直前にも権限を確かめる。
+ *
+ * Call this after the permission check, and with the lock of the post when veu_head_title is included.
+ * 権限判定の後で呼ぶ。veu_head_title を含む場合は投稿のロックを取って呼ぶ。
+ *
+ * @param WP_Post $post     Post.
+ * @param array   $settings Setting name => value.
+ * @return array|WP_Error
+ */
+function veu_validate_and_save_post_settings( $post, $settings ) {
 	// すべての項目を検証する。
 	// Validate all settings.
 	$fields = veu_get_post_setting_fields();
