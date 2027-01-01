@@ -20,16 +20,16 @@ if ( ! defined( 'ABSPATH' ) ) {
  * 'format' is one of boolean / text / select / cta / head_title / css.
  * 'format' は boolean / text / select / cta / head_title / css のいずれか。
  *
- * @return array Meta key => field definition ( feature, page_only, used_on_posts_page, format, description ).
+ * @return array Meta key => field definition ( feature, page_only, on_front_page, on_posts_page, format, description ).
  */
 function veu_get_post_setting_fields() {
 	$details = array(
 		'sns_share_botton_hide'       => array( 'boolean', __( 'true hides the share buttons on this post.', 'vk-all-in-one-expansion-unit' ) ),
-		'vkExUnit_sns_title'          => array( 'text', __( 'Title used for OGP and Twitter Card instead of the post title.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'An empty string uses the default title: the post title followed by the site name, or only the post title if the site is set so.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'It is not used on the page set as the static front page; the title set in the ExUnit title tag setting for the front page, or the site name, is used there.', 'vk-all-in-one-expansion-unit' ) ),
+		'vkExUnit_sns_title'          => array( 'text', __( 'Title used for OGP and Twitter Card instead of the post title.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'An empty string uses the default title: the post title followed by the site name, or only the post title if the site is set so.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'It cannot be set on the page set as the static front page, where the title set in the ExUnit title tag setting for the front page, or the site name, is used.', 'vk-all-in-one-expansion-unit' ) ),
 		'_vk_print_noindex'           => array( 'boolean', __( 'true prints the noindex tag so that this post is not shown in search results.', 'vk-all-in-one-expansion-unit' ) ),
 		'sitemap_hide'                => array( 'boolean', __( 'true hides this page from the HTML sitemap.', 'vk-all-in-one-expansion-unit' ) ),
 		'vkExUnit_sitemap'            => array( 'boolean', __( 'true displays the HTML sitemap in this page.', 'vk-all-in-one-expansion-unit' ) ),
-		'vkExUnit_EyeCatch_disable'   => array( 'boolean', __( 'true stops the featured image from being inserted into the content automatically.', 'vk-all-in-one-expansion-unit' ) ),
+		'vkExUnit_EyeCatch_disable'   => array( 'boolean', __( 'true stops the featured image from being inserted into the content automatically.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'Only for post types whose featured image is inserted automatically, such as posts and pages.', 'vk-all-in-one-expansion-unit' ) ),
 		'_veu_custom_css'             => array( 'css', __( 'Custom CSS of this post.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'It is read-only and cannot be changed.', 'vk-all-in-one-expansion-unit' ) ),
 		'veu_display_promotion_alert' => array( 'select', __( 'Promotion disclosure.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( '"common" follows the site setting, "display" shows it and "hide" hides it.', 'vk-all-in-one-expansion-unit' ) ),
 		'_exclude_from_list_pages'    => array( 'boolean', __( 'true excludes this page from page lists made by wp_list_pages.', 'vk-all-in-one-expansion-unit' ) ),
@@ -53,15 +53,18 @@ function veu_get_post_setting_fields() {
 				continue;
 			}
 			$fields[ $key ] = array(
-				'feature'            => $feature,
+				'feature'       => $feature,
 				// sitemap_hide は REST では全投稿タイプに登録しているが、サイトマップが固定ページしか見ないため固定ページに限る.
 				// sitemap_hide is registered for all post types in REST, but the sitemap only looks at pages.
-				'page_only'          => ( isset( $meta['post_type'] ) && 'page' === $meta['post_type'] ) || 'sitemap_hide' === $key,
-				// 投稿ページは投稿一覧として表示されるため、一覧を作る側が読むこの2つ以外は出力に使われない.
-				// The posts page is displayed as the list of posts, so only these two, read when lists are made, are used.
-				'used_on_posts_page' => in_array( $key, array( 'sitemap_hide', '_exclude_from_list_pages' ), true ),
-				'format'             => $details[ $key ][0],
-				'description'        => $details[ $key ][1],
+				'page_only'     => ( isset( $meta['post_type'] ) && 'page' === $meta['post_type'] ) || 'sitemap_hide' === $key,
+				// 静的フロントページの SNS のタイトルは、投稿の設定を使わない.
+				// The title for social media of the static front page does not use the setting of the post.
+				'on_front_page' => 'vkExUnit_sns_title' !== $key,
+				// 投稿ページは投稿一覧として表示されるため、扱えるのは一覧を作る側が読む設定と、確認のみのカスタム CSS.
+				// The posts page is displayed as the list of posts, so only the settings read when lists are made and the read-only custom CSS are handled.
+				'on_posts_page' => in_array( $key, array( 'sitemap_hide', '_exclude_from_list_pages', '_veu_custom_css' ), true ),
+				'format'        => $details[ $key ][0],
+				'description'   => $details[ $key ][1],
 			);
 		}
 	}
@@ -83,8 +86,18 @@ function veu_get_post_setting_unavailable_reason( $field, $post ) {
 	if ( $field['page_only'] && 'page' !== $post->post_type ) {
 		return __( 'This setting is only for pages.', 'vk-all-in-one-expansion-unit' );
 	}
-	if ( ! $field['used_on_posts_page'] && 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_for_posts' ) === $post->ID ) {
-		return __( 'This setting is not used on the posts page, which shows the list of posts.', 'vk-all-in-one-expansion-unit' );
+	// 自動アイキャッチの対象外の投稿タイプでは、出力側がこの設定を読まない。
+	// The output does not read this setting for post types outside the targets of the automatic featured image.
+	if ( 'auto_eyecatch' === $field['feature'] && ( ! class_exists( 'VEU_Auto_Eyecatch' ) || ! in_array( $post->post_type, VEU_Auto_Eyecatch::post_types(), true ) ) ) {
+		return __( 'The featured image is not inserted automatically for this post type.', 'vk-all-in-one-expansion-unit' );
+	}
+	if ( 'page' === get_option( 'show_on_front' ) ) {
+		if ( (int) get_option( 'page_for_posts' ) === $post->ID ) {
+			return $field['on_posts_page'] ? '' : __( 'This setting is not used on the posts page, which shows the list of posts.', 'vk-all-in-one-expansion-unit' );
+		}
+		if ( ! $field['on_front_page'] && (int) get_option( 'page_on_front' ) === $post->ID ) {
+			return __( 'This setting is not used on the static front page.', 'vk-all-in-one-expansion-unit' );
+		}
 	}
 	if ( 'cta' === $field['format'] && ( 'cta' === $post->post_type || ! class_exists( 'Vk_Call_To_Action' ) ) ) {
 		return __( 'CTA cannot be selected for this post.', 'vk-all-in-one-expansion-unit' );
@@ -115,11 +128,8 @@ function veu_get_post_setting_cta_choices() {
 	);
 	// get_ctas() は表示できない CTA も返すため、表示側の get_cta_post() と同じ条件（公開・パスワードなし）で取る。
 	// get_ctas() also returns CTAs which cannot be displayed, so use the same conditions as get_cta_post() ( published, no password ).
-	// ロックを待つ間に変わった状態を読むため、クエリのキャッシュは使わない。
-	// Do not use the query cache, so that changes made while waiting for a lock are read.
 	$ctas = get_posts(
 		array(
-			'cache_results'    => false,
 			'post_type'        => Vk_Call_To_Action::POST_TYPE,
 			'post_status'      => 'publish',
 			'has_password'     => false,
@@ -127,8 +137,11 @@ function veu_get_post_setting_cta_choices() {
 			'suppress_filters' => false,
 		)
 	);
+	// current_user_can() はリクエスト内の古い権限を使うため、利用者を取り直して判定する。
+	// current_user_can() uses the capabilities held in the request, so read the user again.
+	$user = get_userdata( get_current_user_id() );
 	foreach ( $ctas as $cta ) {
-		if ( ! current_user_can( 'read_post', $cta->ID ) ) {
+		if ( ! user_can( $user, 'read_post', $cta->ID ) ) {
 			continue;
 		}
 		$choices[] = array(
@@ -279,12 +292,14 @@ function veu_get_head_title_lock_name( $post_id ) {
  * 投稿の veu_head_title の保存に使うデータベースのロックを取る。
  *
  * @param int $post_id Post ID.
- * @return bool false if it is not taken in 3 seconds or GET_LOCK is not available. 3秒で取れない・GET_LOCK が使えない場合は false。
+ * @return bool false if another connection holds it or GET_LOCK is not available. 別の接続が持っている・GET_LOCK が使えない場合は false。
  */
 function veu_acquire_head_title_lock( $post_id ) {
 	global $wpdb;
+	// 待つ間に権限や投稿の状態が変わらないように、待たない。
+	// Do not wait, so that permissions and the state of the post do not change while waiting.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- A named lock has no API in WordPress and must not be cached.
-	return '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 3 )', veu_get_head_title_lock_name( $post_id ) ) );
+	return '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 0 )', veu_get_head_title_lock_name( $post_id ) ) );
 }
 
 /**

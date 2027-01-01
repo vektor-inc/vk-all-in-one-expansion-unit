@@ -88,7 +88,7 @@ function veu_register_post_settings_abilities() {
 				array(
 					__( 'Returns the VK All in One Expansion Unit (ExUnit) settings of one post, such as noindex, the title for social media, the title tag and the CTA.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Only the settings which can be used for that post are returned.', 'vk-all-in-one-expansion-unit' ),
-					__( 'For the page set as the posts page, only sitemap_hide and _exclude_from_list_pages are returned.', 'vk-all-in-one-expansion-unit' ),
+					__( 'For the page set as the posts page, only sitemap_hide, _exclude_from_list_pages and _veu_custom_css are returned.', 'vk-all-in-one-expansion-unit' ),
 					__( '_veu_custom_css is the custom CSS of the post, and it can only be read.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Read-only: it changes nothing.', 'vk-all-in-one-expansion-unit' ),
 				)
@@ -407,8 +407,8 @@ function veu_execute_update_post_settings( $input ) {
 		);
 	}
 
-	// veu_head_title を含まない更新は待ち時間が無いので、そのまま進める。
-	// Without veu_head_title there is nothing to wait for.
+	// veu_head_title を含まない更新はロックが要らないので、そのまま進める。
+	// Without veu_head_title no lock is needed.
 	if ( ! array_key_exists( 'veu_head_title', $settings ) ) {
 		return veu_validate_and_save_post_settings( $post, $settings );
 	}
@@ -417,16 +417,20 @@ function veu_execute_update_post_settings( $input ) {
 	if ( ! veu_acquire_head_title_lock( $post_id ) ) {
 		return new WP_Error(
 			'veu_post_settings_busy',
-			__( 'Nothing was saved.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'The settings of this post could not be locked for saving, so try again later.', 'vk-all-in-one-expansion-unit' ),
+			implode(
+				' ',
+				array(
+					__( 'Nothing was saved.', 'vk-all-in-one-expansion-unit' ),
+					__( 'Another update of this post may be in progress, so wait a moment and try again.', 'vk-all-in-one-expansion-unit' ),
+					__( 'If it keeps failing, the other settings can be saved by sending them without veu_head_title.', 'vk-all-in-one-expansion-unit' ),
+				)
+			),
 			array( 'status' => 409 )
 		);
 	}
 	try {
-		// ロックを待つ間の変更を反映するため、読み込み済みのオプションと投稿を読み直す。
-		// Read the loaded options and the post again, to use the changes made while waiting.
-		foreach ( array( 'alloptions', 'notoptions', 'vkExUnit_common_options', 'show_on_front', 'page_for_posts' ) as $option ) {
-			wp_cache_delete( $option, 'options' );
-		}
+		// ロックを取った後の権限と投稿で検証する。
+		// Validate with the permission and the post after the lock is taken.
 		$post = veu_get_permitted_post_for_settings( $post_id, true );
 		return is_wp_error( $post ) ? $post : veu_validate_and_save_post_settings( $post, $settings );
 	} finally {
@@ -438,8 +442,8 @@ function veu_execute_update_post_settings( $input ) {
  * Validate all settings, and save them only when all of them are valid.
  * すべての項目を検証し、すべて問題ない場合だけ保存する。
  *
- * The permission is checked again just before saving.
- * 保存の直前にも権限を確かめる。
+ * The permission is checked again just before saving. Nothing is saved if the post type has changed since the validation.
+ * 保存の直前にも権限を確かめる。検証の後で投稿タイプが変わった場合は何も保存しない。
  *
  * Call this after the permission check, and with the lock of the post when veu_head_title is included.
  * 権限判定の後で呼ぶ。veu_head_title を含む場合は投稿のロックを取って呼ぶ。
@@ -487,9 +491,19 @@ function veu_validate_and_save_post_settings( $post, $settings ) {
 
 	// 最初の書き込みの直前に、最新の投稿の状態で権限を確かめ直す。
 	// Check the permission again with the latest post just before the first write.
-	$post = veu_get_permitted_post_for_settings( $post->ID, true );
+	$post_type = $post->post_type;
+	$post      = veu_get_permitted_post_for_settings( $post->ID, true );
 	if ( is_wp_error( $post ) ) {
 		return $post;
+	}
+	// 使える項目は投稿タイプで変わるため、検証した内容のままでは保存しない。
+	// The settings which can be used depend on the post type, so do not save what was validated for another type.
+	if ( $post->post_type !== $post_type ) {
+		return new WP_Error(
+			'veu_post_type_changed',
+			__( 'Nothing was saved.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'The post type of this post was changed during the update, so try again.', 'vk-all-in-one-expansion-unit' ),
+			array( 'status' => 409 )
+		);
 	}
 
 	// すべて問題なければ保存する。

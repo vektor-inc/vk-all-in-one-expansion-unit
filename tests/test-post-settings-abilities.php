@@ -28,6 +28,9 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 			$this->markTestSkipped( 'Abilities API is not available.' );
 		}
 		$this->set_features( array() );
+		// 自動アイキャッチは既定でオフのため、有効なサイトと同じくクラスを読み込む。
+		// The automatic featured image is off by default, so load the class as on a site where it is active.
+		require_once dirname( __DIR__ ) . '/inc/auto-eyecatch/class-veu-auto-eyecatch.php';
 		\VektorInc\AiConnectorCore\Permissions::$allowed = array( 'draft', 'live' );
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 	}
@@ -615,32 +618,28 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Changes made while waiting for the lock are used for the check and the validation.
-	 * ロックを待つ間の変更が、権限の確認と検証に反映される。
+	 * Changes made by the time the lock is taken are used for the check and the validation.
+	 * ロックを取る時点までの利用者の権限・投稿の状態の変更が、確認と検証に反映される。
 	 */
-	public function test_veu_execute_update_post_settings_changed_during_lock_wait() {
+	public function test_veu_execute_update_post_settings_changed_when_lock_taken() {
 		$test_cases = array(
 			'編集権限が取り消された'       => array( 'role_db', 'veu_post_settings_forbidden', '' ),
 			'Connector の許可が外れた' => array( 'meta_db', 'stub_denied_draft', '' ),
 			'下書きから公開された'        => array( 'publish_db', 'stub_denied_live', '' ),
 			'投稿タイプが変わった'        => array( 'type_db', 'veu_invalid_post_settings', 'sitemap_hide' ),
-			'機能が無効になった'         => array( 'feature_db', 'veu_invalid_post_settings', '_vk_print_noindex' ),
-			'CTA が非公開になった'      => array( 'cta_db', 'veu_invalid_post_settings', 'vkexunit_cta_each_option' ),
-			'投稿ページに指定された'       => array( 'posts_page_db', 'veu_invalid_post_settings', 'veu_head_title' ),
 		);
 
 		// GET_LOCK のクエリが流れる時点で、キャッシュを古いまま残して DB だけを変える。
 		// Change only the database when the GET_LOCK query runs, leaving the caches old.
 		$change  = null;
 		$post_id = 0;
-		$cta_id  = 0;
 		add_filter(
 			'query',
-			function ( $query ) use ( &$change, &$post_id, &$cta_id ) {
+			function ( $query ) use ( &$change, &$post_id ) {
 				if ( $change && false !== strpos( $query, 'GET_LOCK' ) ) {
 					$type   = $change;
 					$change = null;
-					$this->change_database( $type, $post_id, $cta_id );
+					$this->change_database( $type, $post_id );
 				}
 				return $query;
 			}
@@ -648,16 +647,12 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
 		foreach ( $test_cases as $name => $case ) {
 			$this->reset_state();
-			$this->set_features( array() );
-			update_option( 'show_on_front', 'posts' );
-			update_option( 'page_for_posts', 0 );
 			$post_id = $this->create_post(
 				array(
 					'post_type'   => 'page',
 					'post_status' => 'draft',
 				)
 			);
-			$cta_id  = $this->create_post( array( 'post_type' => 'cta' ) );
 			if ( 'publish_db' === $case[0] ) {
 				update_user_meta( get_current_user_id(), 'vk_ai_connector_core_ai_permissions_' . get_current_blog_id(), array( 'allowed' => array( 'draft' ) ) );
 			}
@@ -666,10 +661,9 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 			$this->assertNotWPError( $this->get_settings( $post_id ), $name );
 
 			$settings = array(
-				'veu_head_title'           => array( 'title' => 'x' ),
-				'sitemap_hide'             => true,
-				'_vk_print_noindex'        => true,
-				'vkexunit_cta_each_option' => (string) $cta_id,
+				'veu_head_title'    => array( 'title' => 'x' ),
+				'sitemap_hide'      => true,
+				'_vk_print_noindex' => true,
 			);
 			$change   = $case[0];
 			$result   = $this->update_settings( $post_id, $settings );
@@ -694,9 +688,8 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	 *
 	 * @param string $change  変更の種類.
 	 * @param int    $post_id 投稿ID.
-	 * @param int    $cta_id  CTA の ID.
 	 */
-	private function change_database( $change, $post_id, $cta_id ) {
+	private function change_database( $change, $post_id ) {
 		global $wpdb;
 		// phpcs:disable WordPress.DB -- Change the values without clearing the caches, like another process.
 		switch ( $change ) {
@@ -705,18 +698,6 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 				break;
 			case 'type_db':
 				$wpdb->update( $wpdb->posts, array( 'post_type' => 'post' ), array( 'ID' => $post_id ) );
-				break;
-			case 'cta_db':
-				$wpdb->update( $wpdb->posts, array( 'post_status' => 'private' ), array( 'ID' => $cta_id ) );
-				break;
-			case 'feature_db':
-				$options                   = get_option( 'vkExUnit_common_options' );
-				$options['active_noindex'] = false;
-				$wpdb->update( $wpdb->options, array( 'option_value' => maybe_serialize( $options ) ), array( 'option_name' => 'vkExUnit_common_options' ) );
-				break;
-			case 'posts_page_db':
-				$wpdb->update( $wpdb->options, array( 'option_value' => 'page' ), array( 'option_name' => 'show_on_front' ) );
-				$wpdb->update( $wpdb->options, array( 'option_value' => $post_id ), array( 'option_name' => 'page_for_posts' ) );
 				break;
 			default:
 				$this->change_state( $change, $post_id );
@@ -728,11 +709,15 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	 * Create a post of each kind used in the table.
 	 * 受理表の投稿の種類ごとに投稿を作る。
 	 *
-	 * @param string $kind post / page / posts_page / front_page.
+	 * @param string $kind post / page / custom / front_page / posts_page.
 	 * @return int
 	 */
 	private function create_post_of_kind( $kind ) {
-		$post_id = $this->create_post( array( 'post_type' => 'post' === $kind ? 'post' : 'page' ) );
+		$types   = array(
+			'post'   => 'post',
+			'custom' => 'veu_custom',
+		);
+		$post_id = $this->create_post( array( 'post_type' => isset( $types[ $kind ] ) ? $types[ $kind ] : 'page' ) );
 		update_option( 'show_on_front', 'posts' );
 		update_option( 'page_on_front', 0 );
 		update_option( 'page_for_posts', 0 );
@@ -749,28 +734,38 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	 */
 	public function test_veu_get_post_setting_unavailable_reason_by_post_kind() {
 		$cta_id = (string) $this->create_post( array( 'post_type' => 'cta' ) );
-		// 項目 => 値, 投稿, 固定ページ, 投稿ページ, 静的フロントページ.
+		register_post_type(
+			'veu_custom',
+			array(
+				'public'   => true,
+				'supports' => array( 'title', 'editor', 'thumbnail' ),
+			)
+		);
+		// 項目 => 値, 投稿, 固定ページ, 公開カスタム投稿タイプ, 静的フロントページ, 投稿ページ.
 		$table = array(
-			'sns_share_botton_hide'       => array( true, true, true, false, true ),
-			'vkExUnit_sns_title'          => array( 'x', true, true, false, true ),
-			'_vk_print_noindex'           => array( true, true, true, false, true ),
-			'sitemap_hide'                => array( true, false, true, true, true ),
-			'vkExUnit_sitemap'            => array( true, false, true, false, true ),
-			'vkExUnit_EyeCatch_disable'   => array( true, true, true, false, true ),
-			'_veu_custom_css'             => array( 'a{}', true, true, false, true ),
-			'veu_display_promotion_alert' => array( 'hide', true, true, false, true ),
-			'_exclude_from_list_pages'    => array( true, false, true, true, true ),
-			'vkexunit_cta_each_option'    => array( $cta_id, true, true, false, true ),
-			'vkExUnit_childPageIndex'     => array( true, false, true, false, true ),
-			'vkExUnit_pageList_ancestor'  => array( true, false, true, false, true ),
-			'vkExUnit_contact_enable'     => array( true, false, true, false, true ),
-			'veu_head_title'              => array( array( 'title' => 'x' ), true, true, false, true ),
+			'sns_share_botton_hide'       => array( true, true, true, true, true, false ),
+			'vkExUnit_sns_title'          => array( 'x', true, true, true, false, false ),
+			'_vk_print_noindex'           => array( true, true, true, true, true, false ),
+			'sitemap_hide'                => array( true, false, true, false, true, true ),
+			'vkExUnit_sitemap'            => array( true, false, true, false, true, false ),
+			'vkExUnit_EyeCatch_disable'   => array( true, true, true, false, true, false ),
+			'_veu_custom_css'             => array( 'a{}', true, true, true, true, true ),
+			'veu_display_promotion_alert' => array( 'hide', true, true, true, true, false ),
+			'_exclude_from_list_pages'    => array( true, false, true, false, true, true ),
+			'vkexunit_cta_each_option'    => array( $cta_id, true, true, true, true, false ),
+			'vkExUnit_childPageIndex'     => array( true, false, true, false, true, false ),
+			'vkExUnit_pageList_ancestor'  => array( true, false, true, false, true, false ),
+			'vkExUnit_contact_enable'     => array( true, false, true, false, true, false ),
+			'veu_head_title'              => array( array( 'title' => 'x' ), true, true, true, true, false ),
 		);
 		$this->assertSame( array(), array_diff( array_keys( veu_get_post_setting_fields() ), array_keys( $table ) ) );
 
-		foreach ( array( 'post', 'page', 'posts_page', 'front_page' ) as $index => $kind ) {
-			$post_id  = $this->create_post_of_kind( $kind );
+		foreach ( array( 'post', 'page', 'custom', 'front_page', 'posts_page' ) as $index => $kind ) {
+			$post_id = $this->create_post_of_kind( $kind );
+			update_post_meta( $post_id, '_veu_custom_css', '.b{}' );
 			$returned = (array) $this->get_settings( $post_id )['settings'];
+			$this->assertSame( '.b{}', $returned['_veu_custom_css'], $kind );
+			delete_post_meta( $post_id, '_veu_custom_css' );
 			foreach ( $table as $key => $row ) {
 				$available = $row[ $index + 1 ];
 				$message   = $kind . ' ' . $key;
@@ -786,6 +781,18 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 				}
 			}
 		}
+
+		// 自動アイキャッチの対象に加えた投稿タイプでは使える。
+		// It can be used for a post type added to the targets of the automatic featured image.
+		add_filter(
+			'veu_auto_eye_catch_post_types',
+			function ( $post_types ) {
+				$post_types[] = 'veu_custom';
+				return $post_types;
+			}
+		);
+		$this->assertNotWPError( $this->update_settings( $this->create_post_of_kind( 'custom' ), array( 'vkExUnit_EyeCatch_disable' => true ) ) );
+		unregister_post_type( 'veu_custom' );
 
 		// 表示設定が「最新の投稿」の場合、page_for_posts に残った固定ページは通常の固定ページ。
 		// When the front page shows the latest posts, the page left in page_for_posts is a normal page.
@@ -820,7 +827,10 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 					$post_id = $this->create_post_of_kind( $kind );
 					$value   = 'veu_head_title' === $key ? array( 'title' => $row[0] ) : $row[0];
 					$result  = $this->update_settings( $post_id, array( $key => $value ) );
-					$saved   = 'posts_page' !== $kind && null !== $row[1];
+					// SNS のタイトルは静的フロントページでも使えない。
+					// The title for social media cannot be used on the static front page either.
+					$unused  = 'posts_page' === $kind || ( 'front_page' === $kind && 'vkExUnit_sns_title' === $key );
+					$saved   = ! $unused && null !== $row[1];
 					$message = $kind . ' ' . $key . ' ' . $name;
 					$this->assertSame( $saved, ! is_wp_error( $result ), $message );
 
@@ -862,6 +872,87 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 			$this->assertSame( $used && 'front_page' !== $kind, veu_get_the_sns_title() === $title, $name );
 			$this->assertSame( 'posts_page' !== $kind, veu_is_noindex_print_head(), $name );
 		}
+	}
+
+	/**
+	 * Whether a CTA can be read is checked with the user read again.
+	 * CTA を読めるかは、取り直した利用者で判定する。
+	 */
+	public function test_veu_get_post_setting_cta_choices_uses_latest_user() {
+		$cta_id = $this->create_post( array( 'post_type' => 'cta' ) );
+		add_filter(
+			'map_meta_cap',
+			function ( $caps, $cap, $user_id, $args ) use ( $cta_id ) {
+				return 'read_post' === $cap && isset( $args[0] ) && (int) $args[0] === $cta_id ? array( 'edit_others_posts' ) : $caps;
+			},
+			10,
+			4
+		);
+		foreach ( array( 'get', 'update' ) as $ability ) {
+			$user_id = self::factory()->user->create( array( 'role' => 'editor' ) );
+			wp_set_current_user( $user_id );
+			$post_id = $this->create_post( array( 'post_author' => $user_id ) );
+			$this->assertContains( (string) $cta_id, wp_list_pluck( $this->get_settings( $post_id )['cta_choices'], 'value' ), $ability );
+
+			// 現在のユーザーの権限を古いまま残して、投稿者に変える。
+			// Change the role to author, leaving the capabilities of the current user old.
+			global $wpdb;
+			$this->change_user_meta_in_db( $wpdb->get_blog_prefix() . 'capabilities', array( 'author' => true ) );
+			if ( 'get' === $ability ) {
+				$this->assertNotContains( (string) $cta_id, wp_list_pluck( $this->get_settings( $post_id )['cta_choices'], 'value' ) );
+			} else {
+				$result = $this->update_settings( $post_id, array( 'vkexunit_cta_each_option' => (string) $cta_id ) );
+				$this->assertSame( 'veu_invalid_post_settings', $result->get_error_code() );
+				$this->assertSame( '', get_post_meta( $post_id, 'vkexunit_cta_each_option', true ) );
+			}
+		}
+	}
+
+	/**
+	 * The number of queries to read posts does not grow with the number of CTAs.
+	 * CTA の件数が増えても、投稿を読むクエリは増えない。
+	 */
+	public function test_veu_get_post_setting_cta_choices_queries() {
+		global $wpdb;
+		$post_id = $this->create_post();
+		$count   = 0;
+		add_filter(
+			'query',
+			function ( $query ) use ( &$count, $wpdb ) {
+				$count += preg_match( '/FROM\s+`?' . $wpdb->posts . '\b/', $query ) ? 1 : 0;
+				return $query;
+			}
+		);
+		$counts = array();
+		foreach ( array( 1, 5 ) as $number ) {
+			self::factory()->post->create_many( $number, array( 'post_type' => 'cta' ) );
+			wp_cache_flush();
+			$count = 0;
+			$this->get_settings( $post_id );
+			$counts[] = $count;
+		}
+		$this->assertGreaterThan( 0, $counts[0] );
+		$this->assertSame( $counts[0], $counts[1] );
+	}
+
+	/**
+	 * Nothing is saved if the post type changes between the validation and the saving.
+	 * 検証から保存までの間に投稿タイプが変わった場合は何も保存しない。
+	 */
+	public function test_veu_validate_and_save_post_settings() {
+		$post_id = $this->create_post( array( 'post_type' => 'page' ) );
+		// 機能の有効化設定は検証中に読まれる。
+		// The activation settings are read during the validation.
+		$this->run_once_on(
+			'option_vkExUnit_common_options',
+			function () use ( $post_id ) {
+				set_post_type( $post_id, 'post' );
+			}
+		);
+		$result = $this->update_settings( $post_id, array( 'sitemap_hide' => true ) );
+		$this->assertSame( 'post', get_post_type( $post_id ) );
+		$this->assertSame( 'veu_post_type_changed', is_wp_error( $result ) ? $result->get_error_code() : 'saved' );
+		$this->assertSame( '', get_post_meta( $post_id, 'sitemap_hide', true ) );
 	}
 
 	/**
@@ -1136,9 +1227,15 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 			$free
 		);
 
-		// 別の接続がロックを持っている間は何も保存しない。
-		// While another connection holds the lock, nothing is saved.
+		// 別の接続がロックを持っていると、待たずに 409 で何も保存しない。
+		// While another connection holds the lock, it returns 409 without waiting and saves nothing.
 		$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) ) );
+		$lock_query = '';
+		$capture    = function ( $query ) use ( &$lock_query ) {
+			$lock_query = false !== strpos( $query, 'GET_LOCK' ) ? $query : $lock_query;
+			return $query;
+		};
+		add_filter( 'query', $capture );
 		$result = $this->update_settings(
 			$post_id,
 			array(
@@ -1146,8 +1243,12 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 				'veu_head_title'    => array( 'title' => 'after' ),
 			)
 		);
+		remove_filter( 'query', $capture );
+		$this->assertStringEndsWith( ', 0 )', $lock_query );
 		$this->assertSame( 'veu_post_settings_busy', $result->get_error_code() );
-		$this->assertStringContainsString( 'try again later', $result->get_error_message() );
+		$this->assertSame( 409, $result->get_error_data()['status'] );
+		$this->assertStringContainsString( 'try again', $result->get_error_message() );
+		$this->assertStringContainsString( 'without veu_head_title', $result->get_error_message() );
 		$this->assertSame( '', get_post_meta( $post_id, '_vk_print_noindex', true ) );
 		$this->assertSame( 'locked', get_post_meta( $post_id, 'veu_head_title', true )['title'] );
 
