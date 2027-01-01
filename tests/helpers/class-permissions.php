@@ -25,6 +25,14 @@ class Permissions {
 	public static $allowed = array( 'draft', 'live' );
 
 	/**
+	 * When not null, check() returns this value as it is.
+	 * null でなければ、check() はこの値をそのまま返す。
+	 *
+	 * @var mixed
+	 */
+	public static $result = null;
+
+	/**
 	 * Check whether the user is allowed to do the operation.
 	 * ユーザーが操作を任せているかを返す。
 	 *
@@ -33,6 +41,9 @@ class Permissions {
 	 * @return true|\WP_Error
 	 */
 	public static function check( $user_id, $key ) {
+		if ( null !== self::$result ) {
+			return self::$result;
+		}
 		if ( $user_id > 0 && in_array( $key, self::$allowed, true ) ) {
 			return true;
 		}

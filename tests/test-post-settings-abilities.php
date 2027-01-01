@@ -38,6 +38,7 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	 */
 	public function tear_down() {
 		\VektorInc\AiConnectorCore\Permissions::$allowed = array( 'draft', 'live' );
+		\VektorInc\AiConnectorCore\Permissions::$result  = null;
 		wp_set_current_user( 0 );
 		parent::tear_down();
 	}
@@ -506,5 +507,367 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 		$result = $this->update_settings( $post_id, array( '_vk_print_noindex' => true ) );
 		$this->assertSame( 'veu_post_in_trash', $result->get_error_code() );
 		$this->assertSame( '', get_post_meta( $post_id, '_vk_print_noindex', true ) );
+	}
+
+	/**
+	 * Run a callback once, when the hook is called for the first time.
+	 * フックが最初に呼ばれたときに一度だけ処理を実行する。
+	 *
+	 * @param string   $hook     フック名.
+	 * @param callable $callback 実行する処理.
+	 */
+	private function run_once_on( $hook, $callback ) {
+		$done = false;
+		add_filter(
+			$hook,
+			function ( $value = null ) use ( &$done, $callback ) {
+				if ( ! $done ) {
+					$done = true;
+					$callback();
+				}
+				return $value;
+			}
+		);
+	}
+
+	/**
+	 * The permission is checked again on execution, after the permission callback.
+	 * 権限コールバックの後に状態や権限が変わった場合、実行側で中断する。
+	 */
+	public function test_veu_get_permitted_post_for_settings() {
+		$admin_id = get_current_user_id();
+
+		$test_cases = array(
+			'取得: 実行前に編集権限が無くなった'              => array( self::GET, 'role', 'veu_post_settings_forbidden' ),
+			'取得: 実行前に記事が削除された'                => array( self::GET, 'delete', 'veu_post_settings_forbidden' ),
+			'更新: 実行前に編集権限が無くなった'              => array( self::UPDATE, 'role', 'veu_post_settings_forbidden' ),
+			'更新: 実行前に Connector の許可が無くなった'    => array( self::UPDATE, 'deny', 'stub_denied_draft' ),
+			'更新: 実行前に Connector が true 以外を返す' => array( self::UPDATE, 'false', 'veu_post_settings_forbidden' ),
+			'更新: 実行前にごみ箱へ移された'                => array( self::UPDATE, 'trash', 'veu_post_in_trash' ),
+			'更新: 実行前に公開された'                   => array( self::UPDATE, 'publish', 'stub_denied_live' ),
+		);
+
+		// wp_before_execute_ability は権限判定と実行の間に呼ばれる。
+		// wp_before_execute_ability is called between the permission check and the execution.
+		$change  = null;
+		$post_id = 0;
+		add_action(
+			'wp_before_execute_ability',
+			function () use ( &$change, &$post_id ) {
+				$this->change_state( $change, $post_id );
+			}
+		);
+		foreach ( $test_cases as $name => $case ) {
+			list( $ability, $change, $expected ) = $case;
+			$this->reset_state( $admin_id );
+			$post_id = $this->create_post( array( 'post_status' => 'draft' ) );
+			\VektorInc\AiConnectorCore\Permissions::$allowed = 'publish' === $change ? array( 'draft' ) : array( 'draft', 'live' );
+
+			$result = self::GET === $ability ? $this->get_settings( $post_id ) : $this->update_settings( $post_id, array( '_vk_print_noindex' => true ) );
+			$this->assertSame( $expected, is_wp_error( $result ) ? $result->get_error_code() : 'saved', $name );
+			$this->assertSame( '', get_post_meta( $post_id, '_vk_print_noindex', true ), $name );
+		}
+	}
+
+	/**
+	 * The permission is checked again between the validation and the first write, without the cache.
+	 * 検証の後、最初の書き込みの前にも、キャッシュを使わず確かめ直す。
+	 */
+	public function test_veu_check_post_settings_permission() {
+		$admin_id = get_current_user_id();
+
+		$test_cases = array(
+			'編集権限が無くなった'             => array( 'role', 'veu_post_settings_forbidden' ),
+			'Connector の許可が無くなった'    => array( 'deny', 'stub_denied_draft' ),
+			'Connector が true 以外を返す' => array( 'false', 'veu_post_settings_forbidden' ),
+			'別の処理がキャッシュを残してごみ箱へ'     => array( 'trash_db', 'veu_post_in_trash' ),
+		);
+
+		// 機能の有効化設定は検証中に読まれる。
+		// The activation settings are read during the validation.
+		$change  = null;
+		$post_id = 0;
+		foreach ( $test_cases as $name => $case ) {
+			list( $change, $expected ) = $case;
+			$this->reset_state( $admin_id );
+			$post_id = $this->create_post( array( 'post_status' => 'draft' ) );
+			$this->run_once_on(
+				'option_vkExUnit_common_options',
+				function () use ( $change, $post_id ) {
+					$this->change_state( $change, $post_id );
+				}
+			);
+
+			$result = $this->update_settings( $post_id, array( '_vk_print_noindex' => true ) );
+			$this->assertSame( $expected, is_wp_error( $result ) ? $result->get_error_code() : 'saved', $name );
+			$this->assertSame( '', get_post_meta( $post_id, '_vk_print_noindex', true ), $name );
+		}
+	}
+
+	/**
+	 * Restore the login user and the stub.
+	 * ログインユーザーとスタブを戻す。
+	 *
+	 * @param int $admin_id 管理者のユーザーID.
+	 */
+	private function reset_state( $admin_id ) {
+		wp_get_current_user()->set_role( 'administrator' );
+		wp_set_current_user( $admin_id );
+		\VektorInc\AiConnectorCore\Permissions::$allowed = array( 'draft', 'live' );
+		\VektorInc\AiConnectorCore\Permissions::$result  = null;
+	}
+
+	/**
+	 * Change the state of the user, the post or the stub.
+	 * ユーザー・投稿・スタブの状態を変える。
+	 *
+	 * @param string $change  変更の種類.
+	 * @param int    $post_id 投稿ID.
+	 */
+	private function change_state( $change, $post_id ) {
+		global $wpdb;
+		switch ( $change ) {
+			case 'role':
+				wp_get_current_user()->set_role( 'subscriber' );
+				break;
+			case 'delete':
+				wp_delete_post( $post_id, true );
+				break;
+			case 'deny':
+				\VektorInc\AiConnectorCore\Permissions::$allowed = array();
+				break;
+			case 'false':
+				\VektorInc\AiConnectorCore\Permissions::$result = false;
+				break;
+			case 'trash':
+				wp_trash_post( $post_id );
+				break;
+			case 'trash_db':
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Change the post without clearing the cache, like another process.
+				$wpdb->update( $wpdb->posts, array( 'post_status' => 'trash' ), array( 'ID' => $post_id ) );
+				break;
+			case 'publish':
+				wp_publish_post( $post_id );
+				break;
+		}
+	}
+
+	/**
+	 * CTA choices are only the CTAs which can be displayed and read.
+	 * CTA の候補は表示できて読めるものだけ。候補外の ID は保存できない。
+	 */
+	public function test_veu_get_post_setting_cta_choices() {
+		$cases = array(
+			'公開'                => array( array( 'post_status' => 'publish' ), true ),
+			'公開・パスワードあり'        => array(
+				array(
+					'post_status'   => 'publish',
+					'post_password' => 'secret',
+				),
+				false,
+			),
+			'下書き'               => array( array( 'post_status' => 'draft' ), false ),
+			'非公開'               => array( array( 'post_status' => 'private' ), false ),
+			'予約'                => array(
+				array(
+					'post_status' => 'future',
+					'post_date'   => gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ),
+				),
+				false,
+			),
+			'公開だが read_post 不可' => array( array( 'post_status' => 'publish' ), false ),
+		);
+		$ids   = array();
+		foreach ( $cases as $name => $case ) {
+			$ids[ $name ] = (string) $this->create_post( array_merge( array( 'post_type' => 'cta' ), $case[0] ) );
+		}
+		$unreadable = (int) $ids['公開だが read_post 不可'];
+		add_filter(
+			'map_meta_cap',
+			function ( $caps, $cap, $user_id, $args ) use ( $unreadable ) {
+				return 'read_post' === $cap && isset( $args[0] ) && (int) $args[0] === $unreadable ? array( 'do_not_allow' ) : $caps;
+			},
+			10,
+			4
+		);
+
+		$post_id = $this->create_post();
+		$values  = wp_list_pluck( $this->get_settings( $post_id )['cta_choices'], 'value' );
+		foreach ( $cases as $name => $case ) {
+			$this->assertSame( $case[1], in_array( $ids[ $name ], $values, true ), $name );
+
+			delete_post_meta( $post_id, '_vk_print_noindex' );
+			$result = $this->update_settings(
+				$post_id,
+				array(
+					'_vk_print_noindex'        => true,
+					'vkexunit_cta_each_option' => $ids[ $name ],
+				)
+			);
+			$this->assertSame( ! $case[1], is_wp_error( $result ), $name );
+			$this->assertSame( $case[1] ? 'true' : '', get_post_meta( $post_id, '_vk_print_noindex', true ), $name );
+		}
+	}
+
+	/**
+	 * The result of writing is reflected in the response.
+	 * 書き込みの失敗はエラーになり、同じ値の指定は成功になる。
+	 */
+	public function test_veu_save_post_setting() {
+		$post_id  = $this->create_post();
+		$settings = array(
+			'_vk_print_noindex'     => true,
+			'sns_share_botton_hide' => true,
+			'veu_head_title'        => array( 'title' => 'x' ),
+		);
+
+		// 同じ値をもう一度渡しても成功。
+		// Sending the same values again succeeds.
+		foreach ( array( 1, 2 ) as $time ) {
+			$result = $this->update_settings( $post_id, $settings );
+			$this->assertNotWPError( $result, (string) $time );
+			$this->assertSame( array_keys( $settings ), $result['updated'], (string) $time );
+		}
+
+		// 書き込みが失敗する項目がある場合。
+		// When writing some of them fails.
+		add_filter(
+			'update_post_metadata',
+			function ( $check, $object_id, $meta_key ) {
+				return in_array( $meta_key, array( 'sns_share_botton_hide', 'veu_head_title' ), true ) ? false : $check;
+			},
+			10,
+			3
+		);
+		$result = $this->update_settings(
+			$post_id,
+			array(
+				'_vk_print_noindex'     => false,
+				'sns_share_botton_hide' => false,
+				'veu_head_title'        => array( 'title' => 'y' ),
+			)
+		);
+		$this->assertSame( 'veu_post_settings_save_failed', $result->get_error_code() );
+		$this->assertSame( array( '_vk_print_noindex' ), $result->get_error_data()['updated'] );
+		$this->assertSame( array( 'sns_share_botton_hide', 'veu_head_title' ), $result->get_error_data()['failed'] );
+		$this->assertStringContainsString( 'sns_share_botton_hide', $result->get_error_message() );
+	}
+
+	/**
+	 * Objects such as stdClass are accepted in the input.
+	 * 入力が stdClass でも取得・更新できる。型違いの値は拒否する。
+	 */
+	public function test_veu_normalize_post_settings_input() {
+		$post_id = $this->create_post();
+		$input   = array( 'post_id' => $post_id );
+
+		$result = wp_get_ability( self::GET )->execute( (object) $input );
+		$this->assertNotWPError( $result );
+		$this->assertSame( $post_id, $result['post_id'] );
+
+		$head_title = (object) array( 'title' => 'x' );
+		$test_cases = array(
+			'全体が stdClass'                  => (object) array(
+				'post_id'  => $post_id,
+				'settings' => (object) array( 'veu_head_title' => $head_title ),
+			),
+			'内側の veu_head_title が stdClass' => array(
+				'post_id'  => $post_id,
+				'settings' => array( 'veu_head_title' => $head_title ),
+			),
+		);
+		foreach ( $test_cases as $name => $case ) {
+			delete_post_meta( $post_id, 'veu_head_title' );
+			$this->assertNotWPError( wp_get_ability( self::UPDATE )->execute( $case ), $name );
+			$this->assertSame( 'x', get_post_meta( $post_id, 'veu_head_title', true )['title'], $name );
+		}
+
+		// 型違いの値は空の配列として扱わない。
+		// Values of wrong types are not treated as an empty array.
+		$this->assertSame( 'abc', veu_normalize_post_settings_input( array( 'settings' => 'abc' ) )['settings'] );
+		$this->assertSame( 'veu_invalid_post_settings', $this->update_settings( $post_id, array( 'veu_head_title' => 'abc' ) )->get_error_code() );
+	}
+
+	/**
+	 * Only the sent part of veu_head_title changes, also when it is changed concurrently.
+	 * veu_head_title は渡した要素だけを変え、並行した変更を戻さない。
+	 */
+	public function test_veu_save_head_title_setting() {
+		// 渡していない要素は保存されているまま。
+		// The part which was not sent is kept as stored.
+		$post_id = $this->create_post();
+		update_post_meta( $post_id, 'veu_head_title', array( 'title' => 'a <b>b</b>' ) );
+		$this->assertTrue( veu_save_head_title_setting( $post_id, array( 'add_site_title' => true ) ) );
+		$this->assertSame(
+			array(
+				'title'          => 'a <b>b</b>',
+				'add_site_title' => 'checked',
+			),
+			get_post_meta( $post_id, 'veu_head_title', true )
+		);
+
+		// 読んでから書くまでの間に、別の処理がもう一方を変えた場合。
+		// Another process changes the other part between reading and writing.
+		$test_cases = array(
+			'保存値がある' => array( 'update_post_metadata', true ),
+			'保存値が無い' => array( 'add_post_metadata', false ),
+		);
+		foreach ( $test_cases as $name => $case ) {
+			$post_id = $this->create_post();
+			if ( $case[1] ) {
+				update_post_meta(
+					$post_id,
+					'veu_head_title',
+					wp_slash(
+						array(
+							'title'          => 'C:\\old',
+							'add_site_title' => '',
+						)
+					)
+				);
+			}
+			$this->run_once_on(
+				$case[0],
+				function () use ( $post_id ) {
+					update_post_meta(
+						$post_id,
+						'veu_head_title',
+						wp_slash(
+							array(
+								'title'          => 'C:\\concurrent',
+								'add_site_title' => '',
+							)
+						)
+					);
+				}
+			);
+			$this->assertTrue( veu_save_head_title_setting( $post_id, array( 'add_site_title' => true ) ), $name );
+			$this->assertSame(
+				array(
+					'title'          => 'C:\\concurrent',
+					'add_site_title' => 'checked',
+				),
+				get_post_meta( $post_id, 'veu_head_title', true ),
+				$name
+			);
+		}
+
+		// 競合し続ける場合は上限で打ち切る。
+		// Give up when the conflict continues.
+		$count = 0;
+		add_filter(
+			'update_post_metadata',
+			function ( $check, $object_id, $meta_key ) use ( &$count ) {
+				if ( 'veu_head_title' !== $meta_key ) {
+					return $check;
+				}
+				++$count;
+				return false;
+			},
+			10,
+			3
+		);
+		$this->assertFalse( veu_save_head_title_setting( $post_id, array( 'title' => 'z' ) ) );
+		$this->assertSame( 3, $count );
 	}
 }

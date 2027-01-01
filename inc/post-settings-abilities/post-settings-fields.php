@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 function veu_get_post_setting_fields() {
 	$details = array(
 		'sns_share_botton_hide'       => array( 'boolean', __( 'true hides the share buttons on this post.', 'vk-all-in-one-expansion-unit' ) ),
-		'vkExUnit_sns_title'          => array( 'text', __( 'Title used for OGP and Twitter Card instead of the post title.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'An empty string uses the post title.', 'vk-all-in-one-expansion-unit' ) ),
+		'vkExUnit_sns_title'          => array( 'text', __( 'Title used for OGP and Twitter Card instead of the post title.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'An empty string uses the default title: the post title followed by the site name, or only the post title if the site is set so.', 'vk-all-in-one-expansion-unit' ) ),
 		'_vk_print_noindex'           => array( 'boolean', __( 'true prints the noindex tag so that this post is not shown in search results.', 'vk-all-in-one-expansion-unit' ) ),
 		'sitemap_hide'                => array( 'boolean', __( 'true hides this page from the HTML sitemap.', 'vk-all-in-one-expansion-unit' ) ),
 		'vkExUnit_sitemap'            => array( 'boolean', __( 'true displays the HTML sitemap in this page.', 'vk-all-in-one-expansion-unit' ) ),
@@ -37,7 +37,7 @@ function veu_get_post_setting_fields() {
 		'vkExUnit_childPageIndex'     => array( 'boolean', __( 'true displays the child page index in this page.', 'vk-all-in-one-expansion-unit' ) ),
 		'vkExUnit_pageList_ancestor'  => array( 'boolean', __( 'true displays the page list from the ancestor page in this page.', 'vk-all-in-one-expansion-unit' ) ),
 		'vkExUnit_contact_enable'     => array( 'boolean', __( 'true displays the contact section in this page.', 'vk-all-in-one-expansion-unit' ) ),
-		'veu_head_title'              => array( 'head_title', __( 'Text of the title tag.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'An object with "title" (string, empty for the default) and "add_site_title" (boolean, true appends the separator and the site title).', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'You can send only one of the two, and the other is kept.', 'vk-all-in-one-expansion-unit' ) ),
+		'veu_head_title'              => array( 'head_title', __( 'Text of the title tag.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'An object with "title" (string, empty for the default) and "add_site_title" (boolean, true appends the separator and the site title).', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'You can send only one of the two, and the other is kept.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( '"add_site_title" works only when "title" is not empty; otherwise the default title is used.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'It is false until it is set.', 'vk-all-in-one-expansion-unit' ) ),
 	);
 
 	$meta_map = veu_get_feature_meta_map();
@@ -107,10 +107,24 @@ function veu_get_post_setting_cta_choices() {
 			'label' => __( 'Random', 'vk-all-in-one-expansion-unit' ),
 		),
 	);
-	foreach ( Vk_Call_To_Action::get_ctas( true ) as $cta ) {
+	// get_ctas() は表示できない CTA も返すため、表示側の get_cta_post() と同じ条件（公開・パスワードなし）で取る。
+	// get_ctas() also returns CTAs which cannot be displayed, so use the same conditions as get_cta_post() ( published, no password ).
+	$ctas = get_posts(
+		array(
+			'post_type'        => Vk_Call_To_Action::POST_TYPE,
+			'post_status'      => 'publish',
+			'has_password'     => false,
+			'nopaging'         => true,
+			'suppress_filters' => false,
+		)
+	);
+	foreach ( $ctas as $cta ) {
+		if ( ! current_user_can( 'read_post', $cta->ID ) ) {
+			continue;
+		}
 		$choices[] = array(
-			'value' => (string) $cta['key'],
-			'label' => $cta['label'],
+			'value' => (string) $cta->ID,
+			'label' => $cta->post_title,
 		);
 	}
 	return $choices;
@@ -196,28 +210,73 @@ function veu_get_post_setting_invalid_reason( $field, $value ) {
  * @param array  $field Field definition.
  * @param int    $post_id Post ID.
  * @param mixed  $value Value given by AI.
- * @return void
+ * @return bool Whether the value is saved. 保存できたら true。
  */
 function veu_save_post_setting( $key, $field, $post_id, $value ) {
 	if ( 'head_title' === $field['format'] ) {
-		// 渡されなかった側は今の値を残す。
-		// Keep the current value of the one which was not sent.
-		$head_title = veu_get_head_title_object( $post_id );
-		if ( array_key_exists( 'title', $value ) ) {
-			$head_title['title'] = $value['title'];
-		}
-		if ( array_key_exists( 'add_site_title', $value ) ) {
-			$head_title['add_site_title'] = $value['add_site_title'] ? 'checked' : '';
-		}
-		$stored = veu_sanitize_head_title( $head_title );
-	} else {
-		if ( 'boolean' === $field['format'] ) {
-			$value = $value ? 'true' : '';
-		}
-		$stored = call_user_func( veu_get_post_meta_sanitize_callback( $key ), $value );
+		return veu_save_head_title_setting( $post_id, $value );
 	}
+	if ( 'boolean' === $field['format'] ) {
+		$value = $value ? 'true' : '';
+	}
+	$stored = call_user_func( veu_get_post_meta_sanitize_callback( $key ), $value );
 
 	// update_post_meta() は内部で unslash するため、「\」が消えないように wp_slash() する。
 	// update_post_meta() unslashes the value, so wp_slash() it to keep backslashes.
-	update_post_meta( $post_id, $key, wp_slash( $stored ) );
+	if ( false !== update_post_meta( $post_id, $key, wp_slash( $stored ) ) ) {
+		return true;
+	}
+
+	// false は「同じ値のため変更なし」でも返るため、保存されている値で判別する。
+	// false is also returned when the value is unchanged, so check the stored value.
+	wp_cache_delete( $post_id, 'post_meta' );
+	return metadata_exists( 'post', $post_id, $key ) && get_post_meta( $post_id, $key, true ) === $stored;
+}
+
+/**
+ * Save the sent parts of veu_head_title, keeping the others as they are stored.
+ * veu_head_title の渡された要素だけを保存し、ほかは保存されているまま残す。
+ *
+ * The stored value is passed to update_post_meta() as the previous value, so a concurrent change is not overwritten.
+ * In that case the value is read and merged again, up to 3 times.
+ * 読んだ値を update_post_meta() の変更前の値に渡し、並行した変更を上書きしない。その場合は3回まで読み直して合わせ直す。
+ *
+ * @param int   $post_id Post ID.
+ * @param array $value   Array which has 'title' and/or 'add_site_title'.
+ * @return bool Whether the value is saved. 保存できたら true。
+ */
+function veu_save_head_title_setting( $post_id, $value ) {
+	// 渡された要素だけを無害化する。
+	// Sanitize only the sent parts.
+	if ( array_key_exists( 'add_site_title', $value ) ) {
+		$value['add_site_title'] = $value['add_site_title'] ? 'checked' : '';
+	}
+	$changes = array_intersect_key( veu_sanitize_head_title( $value ), $value );
+
+	for ( $attempt = 0; $attempt < 3; $attempt++ ) {
+		wp_cache_delete( $post_id, 'post_meta' );
+		$exists  = metadata_exists( 'post', $post_id, 'veu_head_title' );
+		$current = get_post_meta( $post_id, 'veu_head_title', true );
+		$stored  = array_merge(
+			array(
+				'title'          => '',
+				'add_site_title' => '',
+			),
+			is_array( $current ) ? $current : array(),
+			$changes
+		);
+
+		if ( $exists && $current === $stored ) {
+			return true;
+		}
+		// 変更前の値は unslash されないため、そのまま渡す。
+		// The previous value is not unslashed, so pass it as it is.
+		$saved = $exists
+			? update_post_meta( $post_id, 'veu_head_title', wp_slash( $stored ), $current )
+			: add_post_meta( $post_id, 'veu_head_title', wp_slash( $stored ), true );
+		if ( false !== $saved ) {
+			return true;
+		}
+	}
+	return false;
 }

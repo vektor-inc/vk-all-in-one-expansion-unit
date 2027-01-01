@@ -127,7 +127,8 @@ function veu_register_post_settings_abilities() {
 				array(
 					__( 'Updates the VK All in One Expansion Unit (ExUnit) settings of one post.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Only the settings you send are changed, and the others are kept.', 'vk-all-in-one-expansion-unit' ),
-					__( 'If any one of them cannot be saved, nothing is saved and the reason for each is returned.', 'vk-all-in-one-expansion-unit' ),
+					__( 'If any value is invalid, nothing is saved and the reason for each is returned.', 'vk-all-in-one-expansion-unit' ),
+					__( 'If writing to the database fails, the error lists the saved settings and the failed ones.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Changes to a published, scheduled or private post appear on the site immediately.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Custom CSS cannot be changed, and posts in the trash are refused.', 'vk-all-in-one-expansion-unit' ),
 					__( 'Use get-post-settings first to see which settings the post has.', 'vk-all-in-one-expansion-unit' ),
@@ -175,32 +176,74 @@ function veu_register_post_settings_abilities() {
 add_action( 'wp_abilities_api_init', 'veu_register_post_settings_abilities' );
 
 /**
- * Permission of get-post-settings.
- * get-post-settings の権限判定。
+ * Convert the objects in the input to associative arrays.
+ * 入力のオブジェクトを連想配列にする。
+ *
+ * The input schema accepts objects such as stdClass. Values which are not objects are kept as they are, so that the validation can refuse them.
+ * 入力スキーマは stdClass などのオブジェクトも受け付ける。オブジェクトでない値は、検証で拒否できるようにそのまま残す。
+ *
+ * @param mixed $input Input of the ability.
+ * @return array
+ */
+function veu_normalize_post_settings_input( $input ) {
+	$input = rest_is_object( $input ) ? rest_sanitize_object( $input ) : array();
+	if ( isset( $input['settings'] ) && rest_is_object( $input['settings'] ) ) {
+		$input['settings'] = rest_sanitize_object( $input['settings'] );
+		if ( isset( $input['settings']['veu_head_title'] ) && rest_is_object( $input['settings']['veu_head_title'] ) ) {
+			$input['settings']['veu_head_title'] = rest_sanitize_object( $input['settings']['veu_head_title'] );
+		}
+	}
+	return $input;
+}
+
+/**
+ * Check the permission for the settings of a post.
+ * 投稿の設定を扱う権限を判定する。
+ *
+ * Used by both the permission callbacks and the execute callbacks. The post is read again without the cache.
+ * 権限コールバックと実行コールバックの両方で使う。投稿はキャッシュを使わず読み直す。
  *
  * A post which does not exist is also refused, so its existence is not revealed.
  * 存在しない投稿も権限なしになるため、投稿の有無は分からない。
  *
- * @param array|null $input Input of the ability.
+ * @param int  $post_id   Post ID.
+ * @param bool $is_update Whether the settings are going to be updated ( 更新する場合は true ).
+ * @return bool|WP_Error Only true means allowed. 許可は true のみ。
+ */
+function veu_check_post_settings_permission( $post_id, $is_update ) {
+	if ( $post_id <= 0 ) {
+		return false;
+	}
+	wp_cache_delete( $post_id, 'posts' );
+	wp_cache_delete( $post_id, 'post_meta' );
+	if ( ! veu_current_user_can_edit_post_settings( $post_id ) ) {
+		return false;
+	}
+	return $is_update ? veu_check_post_settings_ai_permission( get_post( $post_id ) ) : true;
+}
+
+/**
+ * Permission of get-post-settings.
+ * get-post-settings の権限判定。
+ *
+ * @param mixed $input Input of the ability.
  * @return bool
  */
 function veu_can_get_post_settings( $input = null ) {
-	$post_id = isset( $input['post_id'] ) ? (int) $input['post_id'] : 0;
-	return $post_id > 0 && veu_current_user_can_edit_post_settings( $post_id );
+	$input = veu_normalize_post_settings_input( $input );
+	return true === veu_check_post_settings_permission( isset( $input['post_id'] ) ? (int) $input['post_id'] : 0, false );
 }
 
 /**
  * Permission of update-post-settings.
  * update-post-settings の権限判定。
  *
- * @param array|null $input Input of the ability.
+ * @param mixed $input Input of the ability.
  * @return bool|WP_Error
  */
 function veu_can_update_post_settings( $input = null ) {
-	if ( ! veu_can_get_post_settings( $input ) ) {
-		return false;
-	}
-	return veu_check_post_settings_ai_permission( get_post( (int) $input['post_id'] ) );
+	$input = veu_normalize_post_settings_input( $input );
+	return veu_check_post_settings_permission( isset( $input['post_id'] ) ? (int) $input['post_id'] : 0, true );
 }
 
 /**
@@ -245,6 +288,40 @@ function veu_get_post_for_settings( $post_id ) {
 }
 
 /**
+ * Get the post to be used on execution, after checking the permission again.
+ * 権限をもう一度確かめて、実行で使う投稿を返す。
+ *
+ * WordPress runs other processing between the permission callback and the execute callback.
+ * WordPress は権限コールバックと実行コールバックの間に別の処理を挟むため、実行側でも確かめる。
+ *
+ * @param int  $post_id   Post ID.
+ * @param bool $is_update Whether the settings are going to be updated ( 更新する場合は true ).
+ * @return WP_Post|WP_Error
+ */
+function veu_get_permitted_post_for_settings( $post_id, $is_update ) {
+	$allowed = veu_check_post_settings_permission( $post_id, $is_update );
+	if ( is_wp_error( $allowed ) ) {
+		return $allowed;
+	}
+	if ( true !== $allowed ) {
+		return new WP_Error(
+			'veu_post_settings_forbidden',
+			__( 'You are not allowed to use the settings of this post.', 'vk-all-in-one-expansion-unit' ),
+			array( 'status' => rest_authorization_required_code() )
+		);
+	}
+	$post = veu_get_post_for_settings( $post_id );
+	if ( ! is_wp_error( $post ) && $is_update && 'trash' === $post->post_status ) {
+		return new WP_Error(
+			'veu_post_in_trash',
+			__( 'This post is in the trash, so its settings cannot be changed.', 'vk-all-in-one-expansion-unit' ),
+			array( 'status' => 400 )
+		);
+	}
+	return $post;
+}
+
+/**
  * Make the result of the abilities.
  * アビリティの戻り値を作る。
  *
@@ -282,11 +359,12 @@ function veu_get_post_settings_result( $post ) {
  * Run get-post-settings.
  * get-post-settings を実行する。
  *
- * @param array $input Input of the ability.
+ * @param mixed $input Input of the ability.
  * @return array|WP_Error
  */
 function veu_execute_get_post_settings( $input ) {
-	$post = veu_get_post_for_settings( (int) $input['post_id'] );
+	$input = veu_normalize_post_settings_input( $input );
+	$post  = veu_get_permitted_post_for_settings( (int) $input['post_id'], false );
 	if ( is_wp_error( $post ) ) {
 		return $post;
 	}
@@ -297,26 +375,20 @@ function veu_execute_get_post_settings( $input ) {
  * Run update-post-settings.
  * update-post-settings を実行する。
  *
- * All values are validated before anything is saved.
- * すべての値を検証してから保存する。
+ * All values are validated before anything is saved. The permission is checked again just before saving.
+ * すべての値を検証してから保存する。保存の直前にも権限を確かめる。
  *
- * @param array $input Input of the ability.
+ * @param mixed $input Input of the ability.
  * @return array|WP_Error
  */
 function veu_execute_update_post_settings( $input ) {
-	$post = veu_get_post_for_settings( (int) $input['post_id'] );
+	$input = veu_normalize_post_settings_input( $input );
+	$post  = veu_get_permitted_post_for_settings( (int) $input['post_id'], true );
 	if ( is_wp_error( $post ) ) {
 		return $post;
 	}
-	if ( 'trash' === $post->post_status ) {
-		return new WP_Error(
-			'veu_post_in_trash',
-			__( 'This post is in the trash, so its settings cannot be changed.', 'vk-all-in-one-expansion-unit' ),
-			array( 'status' => 400 )
-		);
-	}
 
-	$settings = (array) $input['settings'];
+	$settings = $input['settings'];
 	if ( ! $settings ) {
 		return new WP_Error(
 			'veu_no_settings',
@@ -361,13 +433,44 @@ function veu_execute_update_post_settings( $input ) {
 		);
 	}
 
+	// 最初の書き込みの直前に、最新の投稿の状態で権限を確かめ直す。
+	// Check the permission again with the latest post just before the first write.
+	$post = veu_get_permitted_post_for_settings( $post->ID, true );
+	if ( is_wp_error( $post ) ) {
+		return $post;
+	}
+
 	// すべて問題なければ保存する。
 	// Save only when all of them are valid.
+	$updated = array();
+	$failed  = array();
 	foreach ( $settings as $key => $value ) {
-		veu_save_post_setting( $key, $fields[ $key ], $post->ID, $value );
+		if ( veu_save_post_setting( $key, $fields[ $key ], $post->ID, $value ) ) {
+			$updated[] = $key;
+		} else {
+			$failed[] = $key;
+		}
+	}
+	if ( $failed ) {
+		$messages = array(
+			__( 'Some settings could not be saved.', 'vk-all-in-one-expansion-unit' ),
+			/* translators: %s: setting names. */
+			sprintf( __( 'Saved: %s', 'vk-all-in-one-expansion-unit' ), $updated ? implode( ', ', $updated ) : '-' ),
+			/* translators: %s: setting names. */
+			sprintf( __( 'Failed: %s', 'vk-all-in-one-expansion-unit' ), implode( ', ', $failed ) ),
+		);
+		return new WP_Error(
+			'veu_post_settings_save_failed',
+			implode( ' / ', $messages ),
+			array(
+				'status'  => 500,
+				'updated' => $updated,
+				'failed'  => $failed,
+			)
+		);
 	}
 
 	$result            = veu_get_post_settings_result( $post );
-	$result['updated'] = array_keys( $settings );
+	$result['updated'] = $updated;
 	return $result;
 }
