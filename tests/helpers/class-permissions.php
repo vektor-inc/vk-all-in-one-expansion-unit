@@ -44,7 +44,14 @@ class Permissions {
 		if ( null !== self::$result ) {
 			return self::$result;
 		}
-		if ( $user_id > 0 && in_array( $key, self::$allowed, true ) ) {
+		// 実物と同じく、利用者に保存された設定があればそれを読む。
+		// Read the setting saved for the user if any, the same as the real class.
+		$meta_key = 'vk_ai_connector_core_ai_permissions_' . get_current_blog_id();
+		$allowed  = self::$allowed;
+		if ( metadata_exists( 'user', $user_id, $meta_key ) ) {
+			$allowed = get_user_meta( $user_id, $meta_key, true )['allowed'];
+		}
+		if ( $user_id > 0 && in_array( $key, $allowed, true ) ) {
 			return true;
 		}
 		return new \WP_Error( 'stub_denied_' . $key, 'Denied: ' . $key );

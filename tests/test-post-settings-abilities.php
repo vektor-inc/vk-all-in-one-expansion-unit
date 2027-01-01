@@ -399,9 +399,9 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	public function test_veu_check_post_settings_ai_permission() {
 		$post = get_post( $this->create_post() );
 		\VektorInc\AiConnectorCore\Permissions::$allowed = array();
-		$this->assertTrue( veu_check_post_settings_ai_permission( $post, 'VeuNoSuchClass' ) );
-		$this->assertTrue( veu_check_post_settings_ai_permission( $post, 'stdClass' ) );
-		$this->assertWPError( veu_check_post_settings_ai_permission( $post ) );
+		$this->assertTrue( veu_check_post_settings_ai_permission( $post, get_current_user_id(), 'VeuNoSuchClass' ) );
+		$this->assertTrue( veu_check_post_settings_ai_permission( $post, get_current_user_id(), 'stdClass' ) );
+		$this->assertWPError( veu_check_post_settings_ai_permission( $post, get_current_user_id() ) );
 	}
 
 	/**
@@ -535,8 +535,6 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	 * 権限コールバックの後に状態や権限が変わった場合、実行側で中断する。
 	 */
 	public function test_veu_get_permitted_post_for_settings() {
-		$admin_id = get_current_user_id();
-
 		$test_cases = array(
 			'取得: 実行前に編集権限が無くなった'              => array( self::GET, 'role', 'veu_post_settings_forbidden' ),
 			'取得: 実行前に記事が削除された'                => array( self::GET, 'delete', 'veu_post_settings_forbidden' ),
@@ -545,6 +543,16 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 			'更新: 実行前に Connector が true 以外を返す' => array( self::UPDATE, 'false', 'veu_post_settings_forbidden' ),
 			'更新: 実行前にごみ箱へ移された'                => array( self::UPDATE, 'trash', 'veu_post_in_trash' ),
 			'更新: 実行前に公開された'                   => array( self::UPDATE, 'publish', 'stub_denied_live' ),
+		);
+
+		// 別のインスタンス・別のプロセス（キャッシュに古い値が残る）による変更。
+		// Changes by another instance, or by another process which leaves the old values in the cache.
+		$test_cases += array(
+			'取得: 別のインスタンスでロールが変わった'   => array( self::GET, 'role_instance', 'veu_post_settings_forbidden' ),
+			'取得: 別のプロセスでロールが変わった'     => array( self::GET, 'role_db', 'veu_post_settings_forbidden' ),
+			'更新: 別のインスタンスでロールが変わった'   => array( self::UPDATE, 'role_instance', 'veu_post_settings_forbidden' ),
+			'更新: 別のプロセスでロールが変わった'     => array( self::UPDATE, 'role_db', 'veu_post_settings_forbidden' ),
+			'更新: 別のプロセスで保存された許可が変わった' => array( self::UPDATE, 'meta_db', 'stub_denied_draft' ),
 		);
 
 		// wp_before_execute_ability は権限判定と実行の間に呼ばれる。
@@ -559,9 +567,11 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 		);
 		foreach ( $test_cases as $name => $case ) {
 			list( $ability, $change, $expected ) = $case;
-			$this->reset_state( $admin_id );
+			$this->reset_state();
 			$post_id = $this->create_post( array( 'post_status' => 'draft' ) );
-			\VektorInc\AiConnectorCore\Permissions::$allowed = 'publish' === $change ? array( 'draft' ) : array( 'draft', 'live' );
+			if ( 'publish' === $change ) {
+				update_user_meta( get_current_user_id(), 'vk_ai_connector_core_ai_permissions_' . get_current_blog_id(), array( 'allowed' => array( 'draft' ) ) );
+			}
 
 			$result = self::GET === $ability ? $this->get_settings( $post_id ) : $this->update_settings( $post_id, array( '_vk_print_noindex' => true ) );
 			$this->assertSame( $expected, is_wp_error( $result ) ? $result->get_error_code() : 'saved', $name );
@@ -574,13 +584,13 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	 * 検証の後、最初の書き込みの前にも、キャッシュを使わず確かめ直す。
 	 */
 	public function test_veu_check_post_settings_permission() {
-		$admin_id = get_current_user_id();
-
 		$test_cases = array(
 			'編集権限が無くなった'             => array( 'role', 'veu_post_settings_forbidden' ),
 			'Connector の許可が無くなった'    => array( 'deny', 'stub_denied_draft' ),
 			'Connector が true 以外を返す' => array( 'false', 'veu_post_settings_forbidden' ),
 			'別の処理がキャッシュを残してごみ箱へ'     => array( 'trash_db', 'veu_post_in_trash' ),
+			'別のインスタンスでロールが変わった'      => array( 'role_instance', 'veu_post_settings_forbidden' ),
+			'別のプロセスで保存された許可が変わった'    => array( 'meta_db', 'stub_denied_draft' ),
 		);
 
 		// 機能の有効化設定は検証中に読まれる。
@@ -589,7 +599,7 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 		$post_id = 0;
 		foreach ( $test_cases as $name => $case ) {
 			list( $change, $expected ) = $case;
-			$this->reset_state( $admin_id );
+			$this->reset_state();
 			$post_id = $this->create_post( array( 'post_status' => 'draft' ) );
 			$this->run_once_on(
 				'option_vkExUnit_common_options',
@@ -605,16 +615,39 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Restore the login user and the stub.
-	 * ログインユーザーとスタブを戻す。
-	 *
-	 * @param int $admin_id 管理者のユーザーID.
+	 * Log in as a new administrator and restore the stub.
+	 * 新しい管理者でログインし、スタブを戻す。
 	 */
-	private function reset_state( $admin_id ) {
-		wp_get_current_user()->set_role( 'administrator' );
-		wp_set_current_user( $admin_id );
+	private function reset_state() {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
 		\VektorInc\AiConnectorCore\Permissions::$allowed = array( 'draft', 'live' );
 		\VektorInc\AiConnectorCore\Permissions::$result  = null;
+		// 保存された許可（すべて）を用意する。
+		// Prepare the saved permission which allows all.
+		update_user_meta( get_current_user_id(), 'vk_ai_connector_core_ai_permissions_' . get_current_blog_id(), array( 'allowed' => array( 'draft', 'live' ) ) );
+	}
+
+	/**
+	 * Change the user meta in the database only, leaving the old value in the cache.
+	 * キャッシュに古い値を残したまま、DB の利用者メタだけを変える。
+	 *
+	 * @param string $meta_key メタキー.
+	 * @param mixed  $value    値.
+	 */
+	private function change_user_meta_in_db( $meta_key, $value ) {
+		global $wpdb;
+		$user_id = get_current_user_id();
+		get_user_meta( $user_id, $meta_key, true );
+		// phpcs:disable WordPress.DB -- Change the value without clearing the cache, like another process.
+		$wpdb->update(
+			$wpdb->usermeta,
+			array( 'meta_value' => maybe_serialize( $value ) ),
+			array(
+				'user_id'  => $user_id,
+				'meta_key' => $meta_key,
+			)
+		);
+		// phpcs:enable WordPress.DB
 	}
 
 	/**
@@ -630,11 +663,21 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 			case 'role':
 				wp_get_current_user()->set_role( 'subscriber' );
 				break;
+			case 'role_instance':
+				$user = new WP_User( get_current_user_id() );
+				$user->set_role( 'subscriber' );
+				break;
+			case 'role_db':
+				$this->change_user_meta_in_db( $wpdb->get_blog_prefix() . 'capabilities', array( 'subscriber' => true ) );
+				break;
+			case 'meta_db':
+				$this->change_user_meta_in_db( 'vk_ai_connector_core_ai_permissions_' . get_current_blog_id(), array( 'allowed' => array() ) );
+				break;
 			case 'delete':
 				wp_delete_post( $post_id, true );
 				break;
 			case 'deny':
-				\VektorInc\AiConnectorCore\Permissions::$allowed = array();
+				update_user_meta( get_current_user_id(), 'vk_ai_connector_core_ai_permissions_' . get_current_blog_id(), array( 'allowed' => array() ) );
 				break;
 			case 'false':
 				\VektorInc\AiConnectorCore\Permissions::$result = false;
@@ -806,68 +849,72 @@ class PostSettingsAbilitiesTest extends WP_UnitTestCase {
 			get_post_meta( $post_id, 'veu_head_title', true )
 		);
 
-		// 読んでから書くまでの間に、別の処理がもう一方を変えた場合。
-		// Another process changes the other part between reading and writing.
-		$test_cases = array(
-			'保存値がある' => array( 'update_post_metadata', true ),
-			'保存値が無い' => array( 'add_post_metadata', false ),
-		);
-		foreach ( $test_cases as $name => $case ) {
-			$post_id = $this->create_post();
-			if ( $case[1] ) {
-				update_post_meta(
-					$post_id,
-					'veu_head_title',
-					wp_slash(
-						array(
-							'title'          => 'C:\\old',
-							'add_site_title' => '',
-						)
-					)
-				);
-			}
-			$this->run_once_on(
-				$case[0],
-				function () use ( $post_id ) {
-					update_post_meta(
-						$post_id,
-						'veu_head_title',
-						wp_slash(
-							array(
-								'title'          => 'C:\\concurrent',
-								'add_site_title' => '',
-							)
-						)
-					);
-				}
-			);
-			$this->assertTrue( veu_save_head_title_setting( $post_id, array( 'add_site_title' => true ) ), $name );
-			$this->assertSame(
-				array(
-					'title'          => 'C:\\concurrent',
-					'add_site_title' => 'checked',
-				),
-				get_post_meta( $post_id, 'veu_head_title', true ),
-				$name
-			);
+		// 初回の保存でメタは1行。大文字と小文字だけの変更も保存する。
+		// The first save makes one row. A change of the letter case only is also saved.
+		$post_id = $this->create_post();
+		foreach ( array( 'News', 'NEWS', 'NEWS', 'news' ) as $title ) {
+			$this->assertTrue( veu_save_head_title_setting( $post_id, array( 'title' => $title ) ), $title );
+			$rows = get_post_meta( $post_id, 'veu_head_title', false );
+			$this->assertCount( 1, $rows, $title );
+			$this->assertSame( $title, $rows[0]['title'] );
 		}
 
-		// 競合し続ける場合は上限で打ち切る。
-		// Give up when the conflict continues.
-		$count = 0;
+		// 読み取りと書き込みの間は、別の接続がロックを取れない。
+		// Another connection cannot take the lock while reading and writing.
+		$other = new wpdb( DB_USER, DB_PASSWORD, DB_NAME, DB_HOST );
+		$lock  = veu_get_head_title_lock_name( $post_id );
+		$taken = array();
+		foreach ( array( 'get_post_metadata', 'update_post_metadata' ) as $hook ) {
+			$this->run_once_on(
+				$hook,
+				function () use ( $other, $lock, $hook, &$taken ) {
+					$taken[ $hook ] = $other->get_var( $other->prepare( 'SELECT GET_LOCK( %s, 0 )', $lock ) );
+				}
+			);
+		}
+		$this->assertTrue( veu_save_head_title_setting( $post_id, array( 'title' => 'locked' ) ) );
+		$this->assertSame(
+			array(
+				'get_post_metadata'    => '0',
+				'update_post_metadata' => '0',
+			),
+			$taken
+		);
+
+		// 別の接続がロックを持っている間は保存せず、failed になる。解放後は保存できる。
+		// While another connection holds the lock, nothing is saved. It can be saved after the release.
+		$test_cases = array(
+			'別の接続がロック中' => array( 'GET_LOCK( %s, 0 )', false, 'locked' ),
+			'解放後'       => array( 'RELEASE_LOCK( %s )', true, 'after' ),
+		);
+		foreach ( $test_cases as $name => $case ) {
+			$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT ' . $case[0], $lock ) ), $name );
+			$result = $this->update_settings( $post_id, array( 'veu_head_title' => array( 'title' => 'after' ) ) );
+			$this->assertSame( $case[1], ! is_wp_error( $result ), $name );
+			if ( ! $case[1] ) {
+				$this->assertSame( array( 'veu_head_title' ), $result->get_error_data()['failed'], $name );
+			}
+			$this->assertSame( $case[2], get_post_meta( $post_id, 'veu_head_title', true )['title'], $name );
+		}
+
+		// 同じ値と書き込み失敗の経路でもロックを解放する。
+		// The lock is also released for the same value and for a failed write.
 		add_filter(
 			'update_post_metadata',
-			function ( $check, $object_id, $meta_key ) use ( &$count ) {
-				if ( 'veu_head_title' !== $meta_key ) {
-					return $check;
-				}
-				++$count;
-				return false;
+			function ( $check, $object_id, $meta_key ) {
+				return 'veu_head_title' === $meta_key ? false : $check;
 			},
 			10,
 			3
 		);
-		$this->assertFalse( veu_save_head_title_setting( $post_id, array( 'title' => 'z' ) ) );
-		$this->assertSame( 3, $count );
+		$test_cases = array(
+			'同じ値'    => array( 'after', true ),
+			'書き込み失敗' => array( 'failure', false ),
+		);
+		foreach ( $test_cases as $name => $case ) {
+			$this->assertSame( $case[1], veu_save_head_title_setting( $post_id, array( 'title' => $case[0] ) ), $name );
+			$this->assertSame( '1', $other->get_var( $other->prepare( 'SELECT IS_FREE_LOCK( %s )', $lock ) ), $name );
+		}
+		$other->close();
 	}
 }

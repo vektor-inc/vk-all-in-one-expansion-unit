@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 function veu_get_post_setting_fields() {
 	$details = array(
 		'sns_share_botton_hide'       => array( 'boolean', __( 'true hides the share buttons on this post.', 'vk-all-in-one-expansion-unit' ) ),
-		'vkExUnit_sns_title'          => array( 'text', __( 'Title used for OGP and Twitter Card instead of the post title.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'An empty string uses the default title: the post title followed by the site name, or only the post title if the site is set so.', 'vk-all-in-one-expansion-unit' ) ),
+		'vkExUnit_sns_title'          => array( 'text', __( 'Title used for OGP and Twitter Card instead of the post title.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'An empty string uses the default title: the post title followed by the site name, or only the post title if the site is set so.', 'vk-all-in-one-expansion-unit' ) . ' ' . __( 'It is not used on the page set as the static front page; the title set in the ExUnit title tag setting for the front page, or the site name, is used there.', 'vk-all-in-one-expansion-unit' ) ),
 		'_vk_print_noindex'           => array( 'boolean', __( 'true prints the noindex tag so that this post is not shown in search results.', 'vk-all-in-one-expansion-unit' ) ),
 		'sitemap_hide'                => array( 'boolean', __( 'true hides this page from the HTML sitemap.', 'vk-all-in-one-expansion-unit' ) ),
 		'vkExUnit_sitemap'            => array( 'boolean', __( 'true displays the HTML sitemap in this page.', 'vk-all-in-one-expansion-unit' ) ),
@@ -234,18 +234,34 @@ function veu_save_post_setting( $key, $field, $post_id, $value ) {
 }
 
 /**
+ * Get the name of the database lock used to save veu_head_title of a post.
+ * 投稿の veu_head_title の保存に使うデータベースのロック名を返す。
+ *
+ * Lock names are shared in the whole database server and limited to 64 characters.
+ * ロック名はデータベースサーバー全体で共有され、64文字までのため、サイトと投稿ごとのハッシュにする。
+ *
+ * @param int $post_id Post ID.
+ * @return string
+ */
+function veu_get_head_title_lock_name( $post_id ) {
+	global $wpdb;
+	return 'veu_head_title_' . md5( DB_NAME . '|' . $wpdb->prefix . '|' . $post_id );
+}
+
+/**
  * Save the sent parts of veu_head_title, keeping the others as they are stored.
  * veu_head_title の渡された要素だけを保存し、ほかは保存されているまま残す。
  *
- * The stored value is passed to update_post_meta() as the previous value, so a concurrent change is not overwritten.
- * In that case the value is read and merged again, up to 3 times.
- * 読んだ値を update_post_meta() の変更前の値に渡し、並行した変更を上書きしない。その場合は3回まで読み直して合わせ直す。
+ * Reading, merging and writing are done while holding a lock of the post, so two saves by the abilities do not overlap.
+ * 読み取り・合わせ込み・書き込みは投稿ごとのロックを取って行い、アビリティの保存どうしが重ならないようにする。
  *
  * @param int   $post_id Post ID.
  * @param array $value   Array which has 'title' and/or 'add_site_title'.
  * @return bool Whether the value is saved. 保存できたら true。
  */
 function veu_save_head_title_setting( $post_id, $value ) {
+	global $wpdb;
+
 	// 渡された要素だけを無害化する。
 	// Sanitize only the sent parts.
 	if ( array_key_exists( 'add_site_title', $value ) ) {
@@ -253,9 +269,16 @@ function veu_save_head_title_setting( $post_id, $value ) {
 	}
 	$changes = array_intersect_key( veu_sanitize_head_title( $value ), $value );
 
-	for ( $attempt = 0; $attempt < 3; $attempt++ ) {
+	// 3秒で取れない場合や GET_LOCK が使えない場合（NULL）は、重なりを防げないため保存しない。
+	// Do not save when the lock is not taken in 3 seconds or GET_LOCK is not available ( NULL ), because the overlap cannot be prevented.
+	$lock = veu_get_head_title_lock_name( $post_id );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- A named lock has no API in WordPress and must not be cached.
+	if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 3 )', $lock ) ) ) {
+		return false;
+	}
+
+	try {
 		wp_cache_delete( $post_id, 'post_meta' );
-		$exists  = metadata_exists( 'post', $post_id, 'veu_head_title' );
 		$current = get_post_meta( $post_id, 'veu_head_title', true );
 		$stored  = array_merge(
 			array(
@@ -266,17 +289,14 @@ function veu_save_head_title_setting( $post_id, $value ) {
 			$changes
 		);
 
-		if ( $exists && $current === $stored ) {
+		// update_post_meta() は同じ値だと false を返す。
+		// update_post_meta() returns false for the same value.
+		if ( metadata_exists( 'post', $post_id, 'veu_head_title' ) && $current === $stored ) {
 			return true;
 		}
-		// 変更前の値は unslash されないため、そのまま渡す。
-		// The previous value is not unslashed, so pass it as it is.
-		$saved = $exists
-			? update_post_meta( $post_id, 'veu_head_title', wp_slash( $stored ), $current )
-			: add_post_meta( $post_id, 'veu_head_title', wp_slash( $stored ), true );
-		if ( false !== $saved ) {
-			return true;
-		}
+		return false !== update_post_meta( $post_id, 'veu_head_title', wp_slash( $stored ) );
+	} finally {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- A named lock has no API in WordPress and must not be cached.
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', $lock ) );
 	}
-	return false;
 }

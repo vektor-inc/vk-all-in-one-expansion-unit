@@ -200,8 +200,8 @@ function veu_normalize_post_settings_input( $input ) {
  * Check the permission for the settings of a post.
  * 投稿の設定を扱う権限を判定する。
  *
- * Used by both the permission callbacks and the execute callbacks. The post is read again without the cache.
- * 権限コールバックと実行コールバックの両方で使う。投稿はキャッシュを使わず読み直す。
+ * Used by both the permission callbacks and the execute callbacks. The post and the user are read again without the cache.
+ * 権限コールバックと実行コールバックの両方で使う。投稿と利用者はキャッシュを使わず読み直す。
  *
  * A post which does not exist is also refused, so its existence is not revealed.
  * 存在しない投稿も権限なしになるため、投稿の有無は分からない。
@@ -211,15 +211,20 @@ function veu_normalize_post_settings_input( $input ) {
  * @return bool|WP_Error Only true means allowed. 許可は true のみ。
  */
 function veu_check_post_settings_permission( $post_id, $is_update ) {
-	if ( $post_id <= 0 ) {
+	$user_id = get_current_user_id();
+	if ( $post_id <= 0 || $user_id <= 0 ) {
 		return false;
 	}
 	wp_cache_delete( $post_id, 'posts' );
 	wp_cache_delete( $post_id, 'post_meta' );
-	if ( ! veu_current_user_can_edit_post_settings( $post_id ) ) {
+	// current_user_can() はリクエスト内の古い権限を使うため、利用者を取り直して判定する。
+	// current_user_can() uses the capabilities held in the request, so read the user again.
+	wp_cache_delete( $user_id, 'user_meta' );
+	$user = get_userdata( $user_id );
+	if ( ! $user || ! user_can( $user, 'edit_post', $post_id ) ) {
 		return false;
 	}
-	return $is_update ? veu_check_post_settings_ai_permission( get_post( $post_id ) ) : true;
+	return $is_update ? veu_check_post_settings_ai_permission( get_post( $post_id ), $user_id ) : true;
 }
 
 /**
@@ -254,15 +259,16 @@ function veu_can_update_post_settings( $input = null ) {
  * WordPress の権限判定の後で呼ぶ。判定クラスが無い環境では WordPress の権限だけで判定する。
  *
  * @param WP_Post $post              Post to be updated.
+ * @param int     $user_id           User ID.
  * @param string  $permissions_class Class name of the permission API.
  * @return true|WP_Error
  */
-function veu_check_post_settings_ai_permission( $post, $permissions_class = '\\VektorInc\\AiConnectorCore\\Permissions' ) {
+function veu_check_post_settings_ai_permission( $post, $user_id, $permissions_class = '\\VektorInc\\AiConnectorCore\\Permissions' ) {
 	if ( ! is_callable( array( $permissions_class, 'check' ) ) ) {
 		return true;
 	}
 	$item = in_array( $post->post_status, array( 'draft', 'pending', 'auto-draft' ), true ) ? 'draft' : 'live';
-	return call_user_func( array( $permissions_class, 'check' ), get_current_user_id(), $item );
+	return call_user_func( array( $permissions_class, 'check' ), $user_id, $item );
 }
 
 /**
