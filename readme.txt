@@ -90,6 +90,8 @@ Full license texts are included in LICENSE-THIRD-PARTY.txt, bundled with this pl
 
 == Changelog ==
 
+[ New Feature ] Added abilities (Abilities API, WordPress 6.9 or later) that let AI get and update the ExUnit settings of each post.
+
 = 9.127.0 =
 [ New Feature ] Added per-crawler AI blocking rules for robots.txt.
 [ New Feature ] Added author images, areas of expertise, job titles and multiple social URLs to Article structured data.
