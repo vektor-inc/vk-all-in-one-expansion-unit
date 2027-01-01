@@ -10,6 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/post-settings.php';
+
 /**
  * Get list of active panel features.
  * 有効なパネル機能のリストを返す。
@@ -52,92 +54,7 @@ function veu_register_active_feature_meta() {
 	$active_features = veu_get_active_panel_features();
 	$post_types      = get_post_types( array( 'public' => true ) );
 
-	$feature_meta_map = array(
-		'sns'                          => array(
-			array(
-				'key'  => 'sns_share_botton_hide',
-				'type' => 'string',
-			),
-			array(
-				'key'  => 'vkExUnit_sns_title',
-				'type' => 'string',
-			),
-		),
-		'noindex'                      => array(
-			array(
-				'key'  => '_vk_print_noindex',
-				'type' => 'string',
-			),
-		),
-		'sitemap_page'                 => array(
-			array(
-				'key'  => 'sitemap_hide',
-				'type' => 'string',
-			),
-			array(
-				'key'       => 'vkExUnit_sitemap',
-				'type'      => 'string',
-				'post_type' => 'page',
-			),
-		),
-		// Note: 'veu_head_title' is stored as a serialized array (title + add_site_title).
-		// It is registered as type=string to preserve existing data, and exposed as an object
-		// via register_rest_field below so the block editor panel can read/write it.
-		// veu_head_title は配列としてシリアライズ保存されている。既存データを壊さないため
-		// type=string で登録し、下部の register_rest_field でオブジェクトとして露出させる。
-		'auto_eyecatch'                => array(
-			array(
-				'key'  => 'vkExUnit_EyeCatch_disable',
-				'type' => 'string',
-			),
-		),
-		'css_customize'                => array(
-			array(
-				'key'  => '_veu_custom_css',
-				'type' => 'string',
-			),
-		),
-		'promotion_alert'              => array(
-			array(
-				'key'  => 'veu_display_promotion_alert',
-				'type' => 'string',
-			),
-		),
-		'page_exclude_from_list_pages' => array(
-			array(
-				'key'       => '_exclude_from_list_pages',
-				'type'      => 'string',
-				'post_type' => 'page',
-			),
-		),
-		'call_to_action'               => array(
-			array(
-				'key'  => 'vkexunit_cta_each_option',
-				'type' => 'string',
-			),
-		),
-		'childPageIndex'               => array(
-			array(
-				'key'       => 'vkExUnit_childPageIndex',
-				'type'      => 'string',
-				'post_type' => 'page',
-			),
-		),
-		'pageList_ancestor'            => array(
-			array(
-				'key'       => 'vkExUnit_pageList_ancestor',
-				'type'      => 'string',
-				'post_type' => 'page',
-			),
-		),
-		'contact_section'              => array(
-			array(
-				'key'       => 'vkExUnit_contact_enable',
-				'type'      => 'string',
-				'post_type' => 'page',
-			),
-		),
-	);
+	$feature_meta_map = veu_get_feature_meta_map();
 
 	foreach ( $feature_meta_map as $feature_name => $metas ) {
 		if ( ! in_array( $feature_name, $active_features, true ) ) {
@@ -162,11 +79,11 @@ function veu_register_active_feature_meta() {
 					'single'        => true,
 					'show_in_rest'  => true,
 					'auth_callback' => function ( $allowed, $meta_key, $object_id ) {
-						return current_user_can( 'edit_post', $object_id );
+						return veu_current_user_can_edit_post_settings( $object_id );
 					},
 				);
 				if ( 'string' === $meta['type'] ) {
-					$args['sanitize_callback'] = ( '_veu_custom_css' === $meta['key'] ) ? 'veu_sanitize_custom_css_input' : 'sanitize_text_field';
+					$args['sanitize_callback'] = veu_get_post_meta_sanitize_callback( $meta['key'] );
 				}
 				register_post_meta( $post_type, $meta['key'], $args );
 			}
@@ -287,27 +204,16 @@ function veu_register_head_title_rest_field() {
 		'veu_head_title_object',
 		array(
 			'get_callback'    => function ( $object ) {
-				$value = get_post_meta( $object['id'], 'veu_head_title', true );
-				if ( ! is_array( $value ) ) {
-					$value = array();
-				}
-				return array(
-					'title'          => isset( $value['title'] ) ? (string) $value['title'] : '',
-					'add_site_title' => isset( $value['add_site_title'] ) ? (string) $value['add_site_title'] : '',
-				);
+				return veu_get_head_title_object( $object['id'] );
 			},
 			'update_callback' => function ( $value, $object ) {
-				if ( ! current_user_can( 'edit_post', $object->ID ) ) {
+				if ( ! veu_current_user_can_edit_post_settings( $object->ID ) ) {
 					return new WP_Error( 'rest_cannot_update', __( 'Sorry, you are not allowed to edit this post.', 'vk-all-in-one-expansion-unit' ), array( 'status' => rest_authorization_required_code() ) );
 				}
 				if ( ! is_array( $value ) ) {
 					return false;
 				}
-				$sanitized = array(
-					'title'          => isset( $value['title'] ) ? sanitize_text_field( $value['title'] ) : '',
-					'add_site_title' => isset( $value['add_site_title'] ) ? sanitize_text_field( $value['add_site_title'] ) : '',
-				);
-				update_post_meta( $object->ID, 'veu_head_title', $sanitized );
+				update_post_meta( $object->ID, 'veu_head_title', veu_sanitize_head_title( $value ) );
 				return true;
 			},
 			'schema'          => array(
