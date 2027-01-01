@@ -1,0 +1,510 @@
+<?php
+/**
+ * Tests of the abilities to read and update the per-post settings.
+ * 投稿ごとの設定を確認・更新するアビリティのテスト。
+ *
+ * @package vk-all-in-one-expansion-unit
+ */
+
+if ( ! class_exists( '\\VektorInc\\AiConnectorCore\\Permissions' ) ) {
+	require_once __DIR__ . '/helpers/class-permissions.php';
+}
+
+/**
+ * PostSettingsAbilitiesTest
+ */
+class PostSettingsAbilitiesTest extends WP_UnitTestCase {
+
+	const GET    = 'vk-all-in-one-expansion-unit/get-post-settings';
+	const UPDATE = 'vk-all-in-one-expansion-unit/update-post-settings';
+
+	/**
+	 * Activate all features and log in as an administrator.
+	 * すべての機能を有効にし、管理者でログインする。
+	 */
+	public function set_up() {
+		parent::set_up();
+		if ( ! function_exists( 'wp_get_ability' ) ) {
+			$this->markTestSkipped( 'Abilities API is not available.' );
+		}
+		$this->set_features( array() );
+		\VektorInc\AiConnectorCore\Permissions::$allowed = array( 'draft', 'live' );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+	}
+
+	/**
+	 * Restore the stub and the login state.
+	 * スタブとログイン状態を戻す。
+	 */
+	public function tear_down() {
+		\VektorInc\AiConnectorCore\Permissions::$allowed = array( 'draft', 'live' );
+		wp_set_current_user( 0 );
+		parent::tear_down();
+	}
+
+	/**
+	 * Save the activation settings. Features not listed are active.
+	 * 機能の有効化設定を保存する。指定しない機能はすべて有効。
+	 *
+	 * @param string[] $disabled 無効にする機能.
+	 */
+	private function set_features( $disabled ) {
+		$options = array();
+		foreach ( array_merge( array_keys( veu_get_feature_meta_map() ), array( 'wpTitle' ) ) as $feature ) {
+			$options[ 'active_' . $feature ] = ! in_array( $feature, $disabled, true );
+		}
+		update_option( 'vkExUnit_common_options', $options );
+	}
+
+	/**
+	 * Create a post.
+	 * 投稿を作る。
+	 *
+	 * @param array $args 投稿の内容.
+	 * @return int
+	 */
+	private function create_post( $args = array() ) {
+		return self::factory()->post->create( $args );
+	}
+
+	/**
+	 * Run get-post-settings.
+	 * get を実行する。
+	 *
+	 * @param int $post_id 投稿ID.
+	 * @return array|WP_Error
+	 */
+	private function get_settings( $post_id ) {
+		return wp_get_ability( self::GET )->execute( array( 'post_id' => $post_id ) );
+	}
+
+	/**
+	 * Run update-post-settings.
+	 * update を実行する。
+	 *
+	 * @param int   $post_id  投稿ID.
+	 * @param array $settings 設定.
+	 * @return array|WP_Error
+	 */
+	private function update_settings( $post_id, $settings ) {
+		return wp_get_ability( self::UPDATE )->execute(
+			array(
+				'post_id'  => $post_id,
+				'settings' => $settings,
+			)
+		);
+	}
+
+	/**
+	 * Registration ( MCP exposure and annotations ).
+	 * 登録内容（MCP 公開と annotations）.
+	 */
+	public function test_veu_register_post_settings_abilities() {
+		$expected = array(
+			self::GET    => array( true, false, true ),
+			self::UPDATE => array( false, true, true ),
+		);
+		foreach ( $expected as $name => $annotations ) {
+			$meta = wp_get_ability( $name )->get_meta();
+			$this->assertTrue( $meta['mcp']['public'], $name );
+			$this->assertSame(
+				$annotations,
+				array( $meta['annotations']['readonly'], $meta['annotations']['destructive'], $meta['annotations']['idempotent'] ),
+				$name
+			);
+		}
+	}
+
+	/**
+	 * Registration causes no error without the Abilities API.
+	 * It runs in another process where the functions of the Abilities API do not exist.
+	 * Abilities API が無い環境で登録処理を呼んでもエラーにならない。
+	 * 別プロセスで、WordPress の Abilities API の関数が無い状態を作って実行する。
+	 */
+	public function test_veu_register_post_settings_abilities_without_api() {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Quote a path for the child process.
+		$path   = var_export( dirname( __DIR__ ) . '/inc/post-settings-abilities/post-settings-abilities.php', true );
+		$script = 'define( "ABSPATH", "/" );'
+			. 'function add_action() {}'
+			. 'require ' . $path . ';'
+			. 'veu_register_post_settings_ability_category(); veu_register_post_settings_abilities(); echo "ok";';
+		$output = array();
+		$status = null;
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- A test which needs a process without the API.
+		exec( escapeshellarg( PHP_BINARY ) . ' -d error_reporting=E_ALL -d display_errors=1 -r ' . escapeshellarg( $script ) . ' 2>&1', $output, $status );
+		$this->assertSame( 0, $status );
+		$this->assertSame( 'ok', implode( "\n", $output ) );
+	}
+
+	/**
+	 * Result of get-post-settings.
+	 * 取得の内容.
+	 */
+	public function test_veu_execute_get_post_settings() {
+		$cta_id  = self::factory()->post->create(
+			array(
+				'post_type'  => 'cta',
+				'post_title' => 'My CTA',
+			)
+		);
+		$post_id = $this->create_post();
+		$page_id = $this->create_post( array( 'post_type' => 'page' ) );
+
+		update_post_meta( $post_id, '_vk_print_noindex', 'true' );
+		// 旧処理が保存する '1' も、表示側と同じく有効扱い。
+		// '1' saved by the old processing is also on, the same as the front end.
+		update_post_meta( $post_id, 'sns_share_botton_hide', '1' );
+		update_post_meta( $post_id, '_veu_custom_css', '.a{color:red}' );
+		update_post_meta(
+			$post_id,
+			'veu_head_title',
+			array(
+				'title'          => 'Head',
+				'add_site_title' => 'checked',
+			)
+		);
+		// サイトマップの除外は 'true' しか見ないので '1' は無効扱い。
+		// The sitemap only looks for 'true', so '1' is off.
+		update_post_meta( $page_id, 'sitemap_hide', '1' );
+
+		$result   = $this->get_settings( $post_id );
+		$settings = $result['settings'];
+		$this->assertSame( 'post', $result['post_type'] );
+		$this->assertTrue( $settings['_vk_print_noindex'] );
+		$this->assertTrue( $settings['sns_share_botton_hide'] );
+		$this->assertFalse( $settings['vkExUnit_EyeCatch_disable'] );
+		$this->assertSame( '', $settings['vkExUnit_sns_title'] );
+		$this->assertSame( '.a{color:red}', $settings['_veu_custom_css'] );
+		$this->assertSame( 'common', $settings['veu_display_promotion_alert'] );
+		$this->assertSame( '0', $settings['vkexunit_cta_each_option'] );
+		$this->assertSame(
+			array(
+				'title'          => 'Head',
+				'add_site_title' => true,
+			),
+			$settings['veu_head_title']
+		);
+		$this->assertContains( (string) $cta_id, wp_list_pluck( $result['cta_choices'], 'value' ) );
+
+		// 固定ページ限定の項目は投稿に含めない。
+		// Page only settings are not included for posts.
+		$page_only = array( 'sitemap_hide', 'vkExUnit_sitemap', '_exclude_from_list_pages', 'vkExUnit_childPageIndex', 'vkExUnit_pageList_ancestor', 'vkExUnit_contact_enable' );
+		$this->assertSame( array(), array_intersect( $page_only, array_keys( $settings ) ) );
+
+		$page_settings = $this->get_settings( $page_id )['settings'];
+		$this->assertSame( array(), array_diff( $page_only, array_keys( $page_settings ) ) );
+		$this->assertFalse( $page_settings['sitemap_hide'] );
+
+		// CTA 投稿タイプは公開投稿タイプではないため扱わない。CTA の選択も対象外。
+		// The CTA post type is not public, so it is not handled. The CTA selection is not available either.
+		$this->assertSame( 'veu_unsupported_post', $this->get_settings( $cta_id )->get_error_code() );
+		$fields = veu_get_post_setting_fields();
+		$this->assertNotSame( '', veu_get_post_setting_unavailable_reason( $fields['vkexunit_cta_each_option'], get_post( $cta_id ) ) );
+	}
+
+	/**
+	 * Only the sent settings change, and they are saved in the same form as the editor.
+	 * 渡した項目だけが変わり、編集画面と同じ形で保存される。
+	 */
+	public function test_veu_execute_update_post_settings() {
+		$cta_id  = self::factory()->post->create( array( 'post_type' => 'cta' ) );
+		$page_id = $this->create_post( array( 'post_type' => 'page' ) );
+		update_post_meta( $page_id, 'vkExUnit_sns_title', 'Keep' );
+		update_post_meta( $page_id, 'sns_share_botton_hide', 'true' );
+
+		$test_cases = array(
+			array( '_vk_print_noindex', true, 'true' ),
+			array( '_vk_print_noindex', false, '' ),
+			array( 'sitemap_hide', true, 'true' ),
+			array( 'vkExUnit_sitemap', true, 'true' ),
+			array( 'vkExUnit_EyeCatch_disable', true, 'true' ),
+			array( '_exclude_from_list_pages', true, 'true' ),
+			array( 'vkExUnit_childPageIndex', true, 'true' ),
+			array( 'vkExUnit_pageList_ancestor', true, 'true' ),
+			array( 'vkExUnit_contact_enable', true, 'true' ),
+			array( 'veu_display_promotion_alert', 'hide', 'hide' ),
+			array( 'vkexunit_cta_each_option', 'random', 'random' ),
+			array( 'vkexunit_cta_each_option', 'disable', 'disable' ),
+			array( 'vkexunit_cta_each_option', (string) $cta_id, (string) $cta_id ),
+			array( 'vkexunit_cta_each_option', '0', '0' ),
+		);
+		foreach ( $test_cases as $case ) {
+			list( $key, $value, $stored ) = $case;
+			$result                       = $this->update_settings( $page_id, array( $key => $value ) );
+			$this->assertNotWPError( $result, $key );
+			$this->assertSame( array( $key ), $result['updated'] );
+			$this->assertSame( $value, $result['settings'][ $key ], $key );
+			$this->assertSame( $stored, get_post_meta( $page_id, $key, true ), $key );
+		}
+		$this->assertSame( 'Keep', get_post_meta( $page_id, 'vkExUnit_sns_title', true ) );
+		$this->assertSame( 'true', get_post_meta( $page_id, 'sns_share_botton_hide', true ) );
+		$this->assertSame( (string) $page_id, (string) veu_sitemap_exclude_page_ids() );
+	}
+
+	/**
+	 * Updating noindex is reflected in the output.
+	 * noindex の更新が出力に反映される。
+	 */
+	public function test_veu_save_post_setting_noindex_output() {
+		update_option( 'blog_public', '1' );
+		$post_id = $this->create_post();
+
+		$test_cases = array(
+			array( true, true ),
+			array( false, false ),
+		);
+		foreach ( $test_cases as $case ) {
+			$this->update_settings( $post_id, array( '_vk_print_noindex' => $case[0] ) );
+			$this->go_to( get_permalink( $post_id ) );
+			$this->assertSame( $case[1], veu_is_noindex_print_head() );
+		}
+	}
+
+	/**
+	 * Sending one part of veu_head_title keeps the other.
+	 * veu_head_title は片方だけ渡しても他方が残る。
+	 */
+	public function test_veu_save_post_setting_head_title() {
+		$post_id = $this->create_post();
+
+		$test_cases = array(
+			array( array( 'title' => 'First' ), 'First', '' ),
+			array( array( 'add_site_title' => true ), 'First', 'checked' ),
+			array( array( 'title' => 'Second' ), 'Second', 'checked' ),
+			array( array( 'add_site_title' => false ), 'Second', '' ),
+		);
+		foreach ( $test_cases as $case ) {
+			$this->assertNotWPError( $this->update_settings( $post_id, array( 'veu_head_title' => $case[0] ) ) );
+			$this->assertSame(
+				array(
+					'title'          => $case[1],
+					'add_site_title' => $case[2],
+				),
+				get_post_meta( $post_id, 'veu_head_title', true )
+			);
+		}
+	}
+
+	/**
+	 * Backslashes are kept and values are sanitized, also without custom-fields support.
+	 * 「\」を含む値が壊れず、無害化される。custom-fields 非対応の投稿タイプでも同じ。
+	 */
+	public function test_veu_save_post_setting_backslash_and_sanitize() {
+		register_post_type(
+			'veu_nocf',
+			array(
+				'public'   => true,
+				'supports' => array( 'title' ),
+			)
+		);
+		$post_ids = array(
+			$this->create_post(),
+			$this->create_post( array( 'post_type' => 'veu_nocf' ) ),
+		);
+		foreach ( $post_ids as $post_id ) {
+			$result = $this->update_settings(
+				$post_id,
+				array(
+					'vkExUnit_sns_title' => 'C:\\temp \\\\ a<script>alert(1)</script>',
+					'veu_head_title'     => array( 'title' => 'D:\\dir<b>x</b>' ),
+				)
+			);
+			$this->assertNotWPError( $result );
+			$this->assertSame( 'C:\\temp \\\\ a', get_post_meta( $post_id, 'vkExUnit_sns_title', true ) );
+			$this->assertSame( 'D:\\dirx', get_post_meta( $post_id, 'veu_head_title', true )['title'] );
+		}
+		unregister_post_type( 'veu_nocf' );
+	}
+
+	/**
+	 * Without the capability or the post, both abilities fail with the same error.
+	 * 編集権限が無い・記事が無い場合は、同じエラーで取得も更新もできない。
+	 */
+	public function test_veu_can_get_post_settings() {
+		$post_id = $this->create_post( array( 'post_status' => 'private' ) );
+		$users   = array(
+			0,
+			self::factory()->user->create( array( 'role' => 'subscriber' ) ),
+			self::factory()->user->create( array( 'role' => 'author' ) ),
+		);
+		foreach ( $users as $user_id ) {
+			wp_set_current_user( $user_id );
+			foreach ( array( $post_id, 999999 ) as $target ) {
+				$get    = $this->get_settings( $target );
+				$update = $this->update_settings( $target, array( '_vk_print_noindex' => true ) );
+				$this->assertSame( 'ability_invalid_permissions', $get->get_error_code() );
+				$this->assertSame( 'ability_invalid_permissions', $update->get_error_code() );
+			}
+		}
+		$this->assertSame( '', get_post_meta( $post_id, '_vk_print_noindex', true ) );
+	}
+
+	/**
+	 * Combinations of draft / live of the operations AI is allowed to do.
+	 * 「AI に任せる操作」の draft / live の組み合わせ。
+	 */
+	public function test_veu_can_update_post_settings() {
+		$statuses = array(
+			'draft'   => 'draft',
+			'pending' => 'draft',
+			'publish' => 'live',
+			'private' => 'live',
+			'future'  => 'live',
+		);
+		$allows   = array( array(), array( 'draft' ), array( 'live' ), array( 'draft', 'live' ) );
+
+		foreach ( $statuses as $status => $item ) {
+			$post_id = $this->create_post(
+				array(
+					'post_status' => $status,
+					'post_date'   => 'future' === $status ? gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ) : gmdate( 'Y-m-d H:i:s' ),
+				)
+			);
+			foreach ( $allows as $allowed ) {
+				\VektorInc\AiConnectorCore\Permissions::$allowed = $allowed;
+				delete_post_meta( $post_id, '_vk_print_noindex' );
+				$input   = array(
+					'post_id'  => $post_id,
+					'settings' => array( '_vk_print_noindex' => true ),
+				);
+				$check   = wp_get_ability( self::UPDATE )->check_permissions( $input );
+				$message = $status . ' / ' . implode( ',', $allowed );
+
+				if ( in_array( $item, $allowed, true ) ) {
+					$this->assertTrue( $check, $message );
+					$this->assertNotWPError( $this->update_settings( $post_id, $input['settings'] ), $message );
+					$this->assertSame( 'true', get_post_meta( $post_id, '_vk_print_noindex', true ), $message );
+				} else {
+					// Core の判定のエラーはそのまま返す。
+					// The error of the Core check is returned as is.
+					$this->assertSame( 'stub_denied_' . $item, $check->get_error_code(), $message );
+					// execute() は本体が汎用のエラーに差し替え、_doing_it_wrong を出す。
+					// execute() replaces it with a generic error and calls _doing_it_wrong in Core.
+					$this->setExpectedIncorrectUsage( 'WP_Ability::execute' );
+					$this->assertWPError( $this->update_settings( $post_id, $input['settings'] ), $message );
+					$this->assertSame( '', get_post_meta( $post_id, '_vk_print_noindex', true ), $message );
+				}
+				// 取得は編集権限だけで判定する。
+				// Reading only needs the edit capability.
+				$this->assertNotWPError( $this->get_settings( $post_id ), $message );
+			}
+		}
+	}
+
+	/**
+	 * Without the permission class or method, only the capability is used.
+	 * 判定クラス・メソッドが無い場合は WordPress の権限だけで判定する。
+	 */
+	public function test_veu_check_post_settings_ai_permission() {
+		$post = get_post( $this->create_post() );
+		\VektorInc\AiConnectorCore\Permissions::$allowed = array();
+		$this->assertTrue( veu_check_post_settings_ai_permission( $post, 'VeuNoSuchClass' ) );
+		$this->assertTrue( veu_check_post_settings_ai_permission( $post, 'stdClass' ) );
+		$this->assertWPError( veu_check_post_settings_ai_permission( $post ) );
+	}
+
+	/**
+	 * Settings of inactive features are not returned and cannot be updated.
+	 * オフの機能の項目は取得されず、更新はエラー。
+	 */
+	public function test_veu_get_post_setting_unavailable_reason() {
+		$page_id = $this->create_post( array( 'post_type' => 'page' ) );
+
+		$test_cases = array(
+			'noindex'      => array( '_vk_print_noindex', true ),
+			'wpTitle'      => array( 'veu_head_title', array( 'title' => 'x' ) ),
+			'sitemap_page' => array( 'sitemap_hide', true ),
+			'sns'          => array( 'vkExUnit_sns_title', 'x' ),
+		);
+		foreach ( $test_cases as $feature => $case ) {
+			$this->set_features( array( $feature ) );
+			$this->assertArrayNotHasKey( $case[0], $this->get_settings( $page_id )['settings'], $feature );
+			$result = $this->update_settings( $page_id, array( $case[0] => $case[1] ) );
+			$this->assertSame( 'veu_invalid_post_settings', $result->get_error_code(), $feature );
+			$this->assertSame( array( $case[0] ), array_keys( $result->get_error_data()['errors'] ), $feature );
+			$this->assertSame( '', get_post_meta( $page_id, $case[0], true ), $feature );
+		}
+	}
+
+	/**
+	 * Custom CSS can be read, but updating it fails and the value is kept.
+	 * カスタム CSS は取得できるが、更新はエラーで値は変わらない。
+	 */
+	public function test_veu_execute_update_post_settings_custom_css() {
+		$post_id = $this->create_post();
+		update_post_meta( $post_id, '_veu_custom_css', '.a{}' );
+
+		foreach ( array( '.b{}', '', true, null ) as $value ) {
+			$result = $this->update_settings( $post_id, array( '_veu_custom_css' => $value ) );
+			$this->assertSame( 'veu_invalid_post_settings', $result->get_error_code() );
+			$this->assertStringContainsString( 'Custom CSS cannot be changed by AI.', $result->get_error_message() );
+		}
+		$this->assertSame( '.a{}', $this->get_settings( $post_id )['settings']['_veu_custom_css'] );
+	}
+
+	/**
+	 * If any value is invalid, nothing is saved and the reason for each is returned.
+	 * 不正な値が混ざったら全体を保存せず、項目ごとの理由を返す。
+	 */
+	public function test_veu_get_post_setting_invalid_reason() {
+		$post_id = $this->create_post();
+
+		$test_cases = array(
+			array( '_vk_print_noindex', 'true' ),
+			array( '_vk_print_noindex', 1 ),
+			array( 'vkExUnit_sns_title', array( 'a' ) ),
+			array( 'veu_display_promotion_alert', 'show' ),
+			array( 'vkexunit_cta_each_option', '999999' ),
+			array( 'vkexunit_cta_each_option', 0 ),
+			array( 'veu_head_title', 'title' ),
+			array( 'veu_head_title', array() ),
+			array( 'veu_head_title', array( 'add_site_title' => 'checked' ) ),
+			array( 'veu_head_title', array( 'other' => 'a' ) ),
+			array( 'sitemap_hide', true ),
+			array( 'unknown_key', 'a' ),
+		);
+		foreach ( $test_cases as $case ) {
+			$settings = array( 'sns_share_botton_hide' => true );
+			// 正しい項目と混ぜて渡す。
+			// Send it together with a valid setting.
+			$settings[ $case[0] ] = $case[1];
+			$result               = $this->update_settings( $post_id, $settings );
+			$message              = $case[0] . ' ' . wp_json_encode( $case[1] );
+			$this->assertSame( 'veu_invalid_post_settings', $result->get_error_code(), $message );
+			$this->assertSame( array( $case[0] ), array_keys( $result->get_error_data()['errors'] ), $message );
+			$this->assertStringContainsString( $case[0] . ':', $result->get_error_message(), $message );
+			$this->assertSame( '', get_post_meta( $post_id, 'sns_share_botton_hide', true ), $message );
+		}
+
+		// 複数の不正はすべて返す。
+		// All invalid settings are returned.
+		$result = $this->update_settings(
+			$post_id,
+			array(
+				'_veu_custom_css' => 'a',
+				'unknown_key'     => 1,
+			)
+		);
+		$this->assertSame( array( '_veu_custom_css', 'unknown_key' ), array_keys( $result->get_error_data()['errors'] ) );
+	}
+
+	/**
+	 * Trash, empty settings, non public post types and invalid input are errors.
+	 * ごみ箱・空の指定・公開でない投稿タイプ・不正な入力はエラー。
+	 */
+	public function test_veu_get_post_for_settings() {
+		$post_id = $this->create_post();
+
+		$this->assertSame( 'veu_no_settings', $this->update_settings( $post_id, array() )->get_error_code() );
+		$this->assertSame( 'ability_invalid_input', $this->update_settings( $post_id, 'noindex' )->get_error_code() );
+		$this->assertSame( 'ability_invalid_input', $this->get_settings( 0 )->get_error_code() );
+
+		$nav_id = $this->create_post( array( 'post_type' => 'wp_block' ) );
+		$this->assertSame( 'veu_unsupported_post', $this->get_settings( $nav_id )->get_error_code() );
+
+		wp_trash_post( $post_id );
+		$result = $this->update_settings( $post_id, array( '_vk_print_noindex' => true ) );
+		$this->assertSame( 'veu_post_in_trash', $result->get_error_code() );
+		$this->assertSame( '', get_post_meta( $post_id, '_vk_print_noindex', true ) );
+	}
+}

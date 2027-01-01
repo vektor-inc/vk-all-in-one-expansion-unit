@@ -35,6 +35,8 @@ if ( empty( $options['9.72.0'] ) ) {
 require_once VEU_DIRECTORY_PATH . '/admin/admin.php';
 // Block editor sidebar panels (RTC compatibility).
 require_once VEU_DIRECTORY_PATH . '/inc/block-editor-panels/enqueue.php';
+// Abilities to read and update the per-post settings ( WordPress 6.9 or later ).
+require_once VEU_DIRECTORY_PATH . '/inc/post-settings-abilities/post-settings-abilities.php';
 
 /**
  * Load package manager & packages
